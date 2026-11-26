@@ -12,9 +12,15 @@ app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+import simulatorRoutes from "./src/channels/simulator/simulator.routes.js";
+import whatsappRoutes from "./src/channels/whatsapp/whatsapp.routes.js";
+
 app.get("/api/health", (req, res) => {
   res.status(200).json({ ok: true, service: "mb-chatbot-motor" });
 });
+
+app.use("/api/simulator", simulatorRoutes);
+app.use("/api/webhooks/whatsapp", whatsappRoutes);
 
 async function startServer() {
   try {
