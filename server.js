@@ -28,8 +28,8 @@ async function startServer() {
     console.log("Conectado a MySQL correctamente.");
     connection.release();
 
-    app.listen(PORT, () => {
-      console.log(`Motor de chatbot escuchando en http://localhost:${PORT}`);
+    app.listen(PORT, "0.0.0.0", () => {
+      console.log(`Motor de chatbot escuchando en puerto ${PORT}`);
     });
   } catch (error) {
     console.error("Error al conectar con MySQL:", error.message);
