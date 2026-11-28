@@ -32,6 +32,70 @@ import {
   consultarAnimalPorCaravanaAgro,
 } from "../adapters/agro/agro.adapter.js";
 
+const RUBROS_VALIDOS = new Set([
+  "agro",
+  "gestorcar",
+  "mayorista",
+  "ecommerce_mt",
+  "nudo",
+]);
+
+function menuGeneralSelector() {
+  return (
+    `¡Hola! 👋 Bienvenido al asistente de *MB Software*.\n\n` +
+    `¿Con qué rubro o sistema querés interactuar hoy?\n` +
+    `1. *Agro* (insumos, lotes, campañas y hacienda)\n` +
+    `2. *GestorCar* (taller, patentes, turnos y presupuestos)\n` +
+    `3. *Mayorista* (distribuidora, catálogo y pedidos)\n` +
+    `4. *E-commerce MT* (tienda, productos y pedidos)\n` +
+    `5. *Nudo* (catálogo y pedidos)\n\n` +
+    `Respondé con el *número* o el *nombre del rubro*. (Podés escribir *cambiar rubro* en cualquier momento para volver acá).`
+  );
+}
+
+function detectarRubroElegido(texto = "") {
+  const limpio = normalizarTexto(texto);
+  if (!limpio) return null;
+
+  if (
+    limpio === "1" ||
+    limpio.includes("agro") ||
+    limpio.includes("campo") ||
+    limpio.includes("ganader")
+  ) {
+    return "agro";
+  }
+  if (
+    limpio === "2" ||
+    limpio.includes("gestorcar") ||
+    limpio.includes("taller") ||
+    limpio.includes("patente") ||
+    limpio.includes("auto")
+  ) {
+    return "gestorcar";
+  }
+  if (
+    limpio === "3" ||
+    limpio.includes("mayorista") ||
+    limpio.includes("distribuidora")
+  ) {
+    return "mayorista";
+  }
+  if (
+    limpio === "4" ||
+    limpio.includes("ecommerce") ||
+    limpio.includes("e commerce") ||
+    limpio.includes("tienda mt")
+  ) {
+    return "ecommerce_mt";
+  }
+  if (limpio === "5" || limpio.includes("nudo") || limpio.includes("niudo")) {
+    return "nudo";
+  }
+
+  return null;
+}
+
 function construirMenuInicial(contexto) {
   const nombreNegocio = contexto.distribuidora.nombre_fantasia;
 
@@ -213,7 +277,6 @@ async function intentarEditarBorrador(texto, session, empresaId, listaPrecios) {
     listaPrecios,
   );
 
-  // Conservamos siempre los ítems que ya estaban en el borrador
   const itemsActuales = [...session.borrador.items];
   let huboCambios = false;
 
@@ -351,15 +414,62 @@ export async function procesarMensajeEntrante({
   telefono,
   mensaje,
 }) {
-  if (rubro === "gestorcar") {
+  const texto = String(mensaje || "").trim();
+  const lower = texto.toLowerCase();
+  const generalSession = getSession("general", empresaId || 1, telefono);
+
+  // Permitir cambiar de rubro en cualquier momento si el usuario lo pide
+  if (
+    ["cambiar rubro", "rubros", "otro rubro", "cambiar sistema"].includes(
+      normalizarTexto(texto),
+    )
+  ) {
+    generalSession.rubroActivo = null;
+    return {
+      ok: true,
+      rubro: "general",
+      step: "SELECTOR_RUBRO",
+      reply: menuGeneralSelector(),
+    };
+  }
+
+  let rubroResuelto = rubro;
+
+  // Si entra como "general" o sin rubro definido, usar el rubro elegido en sesión o mostrar el selector
+  if (!rubroResuelto || rubroResuelto === "general") {
+    if (
+      generalSession.rubroActivo &&
+      RUBROS_VALIDOS.has(generalSession.rubroActivo)
+    ) {
+      rubroResuelto = generalSession.rubroActivo;
+    } else {
+      const elegido = detectarRubroElegido(texto);
+      if (elegido) {
+        generalSession.rubroActivo = elegido;
+        return procesarMensajeEntrante({
+          rubro: elegido,
+          empresaId,
+          telefono,
+          mensaje: "hola",
+        });
+      }
+
+      return {
+        ok: true,
+        rubro: "general",
+        step: "SELECTOR_RUBRO",
+        reply: menuGeneralSelector(),
+      };
+    }
+  }
+
+  if (rubroResuelto === "gestorcar") {
     const contexto = await obtenerContextoGestorCar(empresaId, telefono);
     if (!contexto.valida) {
       return { ok: false, reply: contexto.motivo };
     }
 
-    const session = getSession(rubro, empresaId, telefono);
-    const texto = String(mensaje || "").trim();
-    const lower = texto.toLowerCase();
+    const session = getSession(rubroResuelto, empresaId, telefono);
     const nombreTaller = contexto.taller.nombre;
 
     const menuTaller = () => {
@@ -392,7 +502,6 @@ export async function procesarMensajeEntrante({
       };
     }
 
-    // Paso guiado para pedir TURNO o PRESUPUESTO
     if (session.step === "SOLICITUD_DETALLE") {
       session.solicitudDraft = {
         tipo: session.solicitudDraft?.tipo || "TURNO",
@@ -744,15 +853,13 @@ export async function procesarMensajeEntrante({
     };
   }
 
-  if (rubro === "ecommerce_mt") {
+  if (rubroResuelto === "ecommerce_mt") {
     const contexto = await obtenerContextoEcommerceMt(empresaId, telefono);
     if (!contexto.valida) {
       return { ok: false, reply: contexto.motivo };
     }
 
-    const session = getSession(rubro, empresaId, telefono);
-    const texto = String(mensaje || "").trim();
-    const lower = texto.toLowerCase();
+    const session = getSession(rubroResuelto, empresaId, telefono);
     const nombreTienda = contexto.store.name;
 
     const menuTienda = () =>
@@ -916,11 +1023,9 @@ export async function procesarMensajeEntrante({
     };
   }
 
-  if (rubro === "nudo") {
+  if (rubroResuelto === "nudo") {
     const contexto = await obtenerContextoNudo(telefono);
-    const session = getSession(rubro, empresaId || 1, telefono);
-    const texto = String(mensaje || "").trim();
-    const lower = texto.toLowerCase();
+    const session = getSession(rubroResuelto, empresaId || 1, telefono);
 
     const menuNudo = () =>
       `¡Hola! 👋 Bienvenido a *${contexto.nombreTienda}*.\n\n` +
@@ -1028,11 +1133,9 @@ export async function procesarMensajeEntrante({
     };
   }
 
-  if (rubro === "agro") {
+  if (rubroResuelto === "agro") {
     const contexto = await obtenerContextoAgro(empresaId);
-    const session = getSession(rubro, empresaId || 1, telefono);
-    const texto = String(mensaje || "").trim();
-    const lower = texto.toLowerCase();
+    const session = getSession(rubroResuelto, empresaId || 1, telefono);
     const nombreCampo = contexto.field.name;
 
     const menuAgro = () =>
@@ -1201,10 +1304,12 @@ export async function procesarMensajeEntrante({
     };
   }
 
-  if (rubro !== "mayorista") {
+  if (rubroResuelto !== "mayorista") {
     return {
-      ok: false,
-      reply: `El rubro "${rubro}" todavía no está conectado al motor.`,
+      ok: true,
+      rubro: "general",
+      step: "SELECTOR_RUBRO",
+      reply: menuGeneralSelector(),
     };
   }
 
@@ -1213,15 +1318,14 @@ export async function procesarMensajeEntrante({
     return { ok: false, reply: contexto.motivo };
   }
 
-  const session = getSession(rubro, empresaId, telefono);
-  const texto = String(mensaje || "").trim();
-  const lower = texto.toLowerCase();
+  const session = getSession(rubroResuelto, empresaId, telefono);
 
   if (!texto || ["hola", "menu", "menú", "inicio", "0"].includes(lower)) {
     session.step = "MENU";
     session.borrador = null;
     return {
       ok: true,
+      rubro: "mayorista",
       identificado: Boolean(contexto.cliente),
       listaPrecios: contexto.listaPrecios,
       step: session.step,
@@ -1229,7 +1333,6 @@ export async function procesarMensajeEntrante({
     };
   }
 
-  // Camino para número NO registrado
   if (!contexto.cliente) {
     if (
       lower === "1" ||
@@ -1241,6 +1344,7 @@ export async function procesarMensajeEntrante({
       const catalogo = await listarCatalogoCorto(empresaId, "MINORISTA");
       return {
         ok: true,
+        rubro: "mayorista",
         identificado: false,
         listaPrecios: "MINORISTA",
         step: session.step,
@@ -1257,6 +1361,7 @@ export async function procesarMensajeEntrante({
     ) {
       return {
         ok: true,
+        rubro: "mayorista",
         identificado: false,
         listaPrecios: "MINORISTA",
         step: session.step,
@@ -1274,6 +1379,7 @@ export async function procesarMensajeEntrante({
     ) {
       return {
         ok: true,
+        rubro: "mayorista",
         identificado: false,
         listaPrecios: "MINORISTA",
         step: session.step,
@@ -1285,6 +1391,7 @@ export async function procesarMensajeEntrante({
 
     return {
       ok: true,
+      rubro: "mayorista",
       identificado: false,
       listaPrecios: "MINORISTA",
       step: session.step,
@@ -1292,7 +1399,6 @@ export async function procesarMensajeEntrante({
     };
   }
 
-  // Si está esperando CONFIRMAR / CANCELAR / AJUSTAR un borrador
   if (session.step === "CONFIRMAR_PEDIDO" && session.borrador) {
     if (["confirmar", "confirmo", "si", "sí", "dale"].includes(lower)) {
       const itemsListos = session.borrador.items.filter(
@@ -1302,6 +1408,7 @@ export async function procesarMensajeEntrante({
         session.step = "ARMANDO_PEDIDO";
         return {
           ok: true,
+          rubro: "mayorista",
           identificado: true,
           listaPrecios: contexto.listaPrecios,
           step: session.step,
@@ -1329,6 +1436,7 @@ export async function procesarMensajeEntrante({
         session.step = "ARMANDO_PEDIDO";
         return {
           ok: true,
+          rubro: "mayorista",
           identificado: true,
           listaPrecios: contexto.listaPrecios,
           step: session.step,
@@ -1347,6 +1455,7 @@ export async function procesarMensajeEntrante({
 
       return {
         ok: true,
+        rubro: "mayorista",
         identificado: true,
         listaPrecios: contexto.listaPrecios,
         step: session.step,
@@ -1365,6 +1474,7 @@ export async function procesarMensajeEntrante({
       session.borrador = null;
       return {
         ok: true,
+        rubro: "mayorista",
         identificado: true,
         listaPrecios: contexto.listaPrecios,
         step: session.step,
@@ -1383,6 +1493,7 @@ export async function procesarMensajeEntrante({
     if (editado) {
       return {
         ok: true,
+        rubro: "mayorista",
         identificado: true,
         listaPrecios: contexto.listaPrecios,
         step: session.step,
@@ -1397,7 +1508,6 @@ export async function procesarMensajeEntrante({
     session.step = "ARMANDO_PEDIDO";
   }
 
-  // Si está armando el pedido, construimos el borrador con datos reales
   if (session.step === "ARMANDO_PEDIDO") {
     const productos = await obtenerProductosDistribuidora(
       empresaId,
@@ -1477,6 +1587,7 @@ export async function procesarMensajeEntrante({
 
     return {
       ok: true,
+      rubro: "mayorista",
       identificado: true,
       listaPrecios: contexto.listaPrecios,
       step: session.step,
@@ -1488,11 +1599,11 @@ export async function procesarMensajeEntrante({
     };
   }
 
-  // Camino para CLIENTE REGISTRADO desde el menú
   if (lower === "1" || lower.includes("pedido")) {
     session.step = "ARMANDO_PEDIDO";
     return {
       ok: true,
+      rubro: "mayorista",
       identificado: true,
       listaPrecios: contexto.listaPrecios,
       step: session.step,
@@ -1515,6 +1626,7 @@ export async function procesarMensajeEntrante({
     );
     return {
       ok: true,
+      rubro: "mayorista",
       identificado: true,
       listaPrecios: contexto.listaPrecios,
       step: session.step,
@@ -1529,6 +1641,7 @@ export async function procesarMensajeEntrante({
     );
     return {
       ok: true,
+      rubro: "mayorista",
       identificado: true,
       listaPrecios: contexto.listaPrecios,
       step: session.step,
@@ -1548,6 +1661,7 @@ export async function procesarMensajeEntrante({
   ) {
     return {
       ok: true,
+      rubro: "mayorista",
       identificado: true,
       listaPrecios: contexto.listaPrecios,
       step: session.step,
@@ -1557,6 +1671,7 @@ export async function procesarMensajeEntrante({
 
   return {
     ok: true,
+    rubro: "mayorista",
     identificado: true,
     listaPrecios: contexto.listaPrecios,
     step: session.step,

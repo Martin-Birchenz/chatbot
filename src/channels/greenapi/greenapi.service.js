@@ -12,7 +12,7 @@ export function resolverDestinoGreenApi(idInstance) {
   }
 
   return {
-    rubro: process.env.GREENAPI_DEFAULT_RUBRO || "mayorista",
+    rubro: process.env.GREENAPI_DEFAULT_RUBRO || "general",
     empresaId: Number(process.env.GREENAPI_DEFAULT_EMPRESA_ID || 1),
   };
 }
