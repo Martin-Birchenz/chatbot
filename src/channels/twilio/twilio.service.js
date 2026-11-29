@@ -48,19 +48,32 @@ export async function enviarMensajeTwilio({ to, body, contentSid }) {
     "Basic " + Buffer.from(`${accountSid}:${authToken}`).toString("base64");
 
   const payload = {
-    From: fromLimpio.startsWith("whatsapp:")
-      ? fromLimpio
-      : `whatsapp:${fromLimpio}`,
-    To: toLimpio.startsWith("whatsapp:") ? toLimpio : `whatsapp:${toLimpio}`,
+    From: `whatsapp:${fromLimpio.replace(/^whatsapp:/i, "")}`,
+    To: `whatsapp:${toLimpio.replace(/^whatsapp:/i, "")}`,
   };
 
   if (resolvedContentSid) {
     payload.ContentSid = resolvedContentSid;
   } else {
-    payload.Body = String(body || "");
+    payload.Body = String(body || "").trim();
+  }
+
+  if (!payload.ContentSid && !payload.Body) {
+    return {
+      enviado: false,
+      motivo: "El mensaje está vacío",
+    };
   }
 
   const params = new URLSearchParams(payload);
+
+  console.log("[TWILIO OUTGOING]", {
+    from: payload.From,
+    to: payload.To,
+    mode: payload.ContentSid ? "template" : "text",
+    hasBody: Boolean(payload.Body),
+    hasContentSid: Boolean(payload.ContentSid),
+  });
 
   const res = await fetch(url, {
     method: "POST",
