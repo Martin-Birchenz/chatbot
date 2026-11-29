@@ -16,6 +16,7 @@ import simulatorRoutes from "./src/channels/simulator/simulator.routes.js";
 import whatsappRoutes from "./src/channels/whatsapp/whatsapp.routes.js";
 import greenApiRoutes from "./src/channels/greenapi/greenapi.routes.js";
 import twilioRoutes from "./src/channels/twilio/twilio.routes.js";
+import vonageRoutes from "./src/channels/vonage/vonage.routes.js";
 
 app.get("/api/health", (req, res) => {
   res.status(200).json({ ok: true, service: "mb-chatbot-motor" });
@@ -25,6 +26,7 @@ app.use("/api/simulator", simulatorRoutes);
 app.use("/api/webhooks/whatsapp", whatsappRoutes);
 app.use("/api/webhooks/greenapi", greenApiRoutes);
 app.use("/api/webhooks/twilio", twilioRoutes);
+app.use("/api/webhooks/vonage", vonageRoutes);
 
 async function startServer() {
   try {
