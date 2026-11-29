@@ -27,10 +27,11 @@ function normalizarNumeroTwilio(valor = "") {
     .trim();
 }
 
-export async function enviarMensajeTwilio({ to, body }) {
+export async function enviarMensajeTwilio({ to, body, contentSid }) {
   const accountSid = process.env.TWILIO_ACCOUNT_SID;
   const authToken = process.env.TWILIO_AUTH_TOKEN;
   const fromNumber = process.env.TWILIO_WHATSAPP_FROM;
+  const resolvedContentSid = contentSid || process.env.TWILIO_CONTENT_SID;
 
   if (!accountSid || !authToken || !fromNumber) {
     console.warn(
@@ -46,13 +47,20 @@ export async function enviarMensajeTwilio({ to, body }) {
   const authHeader =
     "Basic " + Buffer.from(`${accountSid}:${authToken}`).toString("base64");
 
-  const params = new URLSearchParams({
+  const payload = {
     From: fromLimpio.startsWith("whatsapp:")
       ? fromLimpio
       : `whatsapp:${fromLimpio}`,
     To: toLimpio.startsWith("whatsapp:") ? toLimpio : `whatsapp:${toLimpio}`,
-    Body: String(body || ""),
-  });
+  };
+
+  if (resolvedContentSid) {
+    payload.ContentSid = resolvedContentSid;
+  } else {
+    payload.Body = String(body || "");
+  }
+
+  const params = new URLSearchParams(payload);
 
   const res = await fetch(url, {
     method: "POST",
