@@ -31,7 +31,7 @@ export async function enviarMensajeTwilio({ to, body, contentSid }) {
   const accountSid = process.env.TWILIO_ACCOUNT_SID;
   const authToken = process.env.TWILIO_AUTH_TOKEN;
   const fromNumber = process.env.TWILIO_WHATSAPP_FROM;
-  const resolvedContentSid = contentSid || process.env.TWILIO_CONTENT_SID;
+  const resolvedContentSid = contentSid;
 
   if (!accountSid || !authToken || !fromNumber) {
     console.warn(
