@@ -33,6 +33,15 @@ export async function enviarTextoWhatsApp({ to, body, phoneNumberId }) {
 
   const url = `https://graph.facebook.com/${GRAPH_API_VERSION}/${senderId}/messages`;
 
+  console.log(
+    "[DEBUG WHATSAPP] Enviando desde senderId:",
+    senderId,
+    "| Destino:",
+    to,
+    "| Display:",
+    phoneNumberId,
+  );
+
   const res = await fetch(url, {
     method: "POST",
     headers: {
