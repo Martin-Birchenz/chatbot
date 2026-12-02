@@ -1,6 +1,11 @@
 import pool from "../config/db.js";
 import { getSession } from "./session.store.js";
 import {
+  obtenerDerivacionActiva,
+  derivarAHumano,
+  resolverDerivacion,
+} from "./handoff.service.js";
+import {
   obtenerContextoMayorista,
   registrarPedidoMayorista,
 } from "../adapters/mayorista/mayorista.adapter.js";
@@ -31,6 +36,12 @@ import {
   consultarLotesYCampanasAgro,
   consultarAnimalPorCaravanaAgro,
 } from "../adapters/agro/agro.adapter.js";
+import {
+  obtenerContextoSportCore,
+  consultarSocioPorDniOSocio,
+  consultarTurnosSocioOTelefono,
+  consultarFaqsSportCore,
+} from "../adapters/sportcore/sportcore.adapter.js";
 
 const RUBROS_VALIDOS = new Set([
   "agro",
@@ -38,7 +49,18 @@ const RUBROS_VALIDOS = new Set([
   "mayorista",
   "ecommerce_mt",
   "nudo",
+  "sportcore",
 ]);
+
+function normalizarTexto(str = "") {
+  return String(str)
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9\s.]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 function menuGeneralSelector() {
   return (
@@ -48,7 +70,8 @@ function menuGeneralSelector() {
     `2. *GestorCar* (taller, patentes, turnos y presupuestos)\n` +
     `3. *Mayorista* (distribuidora, catálogo y pedidos)\n` +
     `4. *E-commerce MT* (tienda, productos y pedidos)\n` +
-    `5. *Nudo* (catálogo y pedidos)\n\n` +
+    `5. *Nudo* (catálogo y pedidos)\n` +
+    `6. *SportCore* (clubes, socios, cuotas, turnos y FAQs)\n\n` +
     `Respondé con el *número* o el *nombre del rubro*. (Podés escribir *cambiar rubro* en cualquier momento para volver acá).`
   );
 }
@@ -92,8 +115,54 @@ function detectarRubroElegido(texto = "") {
   if (limpio === "5" || limpio.includes("nudo") || limpio.includes("niudo")) {
     return "nudo";
   }
+  if (
+    limpio === "6" ||
+    limpio.includes("sportcore") ||
+    limpio.includes("sport core") ||
+    limpio.includes("club") ||
+    limpio.includes("socio")
+  ) {
+    return "sportcore";
+  }
 
   return null;
+}
+
+async function ejecutarDerivacion({
+  rubro,
+  empresaId,
+  phoneNumberId = null,
+  telefono,
+  adminPhone = null,
+  motivo = "Solicitud de atención humana",
+  nombreDestino = "el equipo",
+  minutosPausa = 120,
+}) {
+  await derivarAHumano({
+    rubro,
+    empresaId,
+    phoneNumberId,
+    telefono,
+    adminPhone,
+    motivo,
+    minutosPausa,
+  });
+
+  const contactoTxt = adminPhone ? ` (${adminPhone})` : "";
+  return {
+    ok: true,
+    rubro,
+    derivado: true,
+    notificacionAdmin:
+      `🚨 *Derivación a humano — ${rubro.toUpperCase()}*\n` +
+      `• Empresa/Club ID: ${empresaId}\n` +
+      `• Teléfono usuario: ${telefono}\n` +
+      `• Motivo: ${motivo}\n` +
+      `• Bot pausado para este chat por ${minutosPausa} min (escribí *reactivar bot* para retomar).`,
+    reply:
+      `🙋‍♂️ Derivamos tu consulta con *${nombreDestino}*${contactoTxt}. Enseguida te responden por acá.\n\n` +
+      `(El bot quedó pausado en este chat para no pisar la atención humana. Escribí *reactivar bot* si querés volver al menú automático).`,
+  };
 }
 
 function construirMenuInicial(contexto) {
@@ -159,16 +228,6 @@ async function listarCatalogoCorto(distribuidoraId, listaPrecios) {
   return (
     `📦 *Catálogo (${listaPrecios}) — primeros 10 ítems:*\n` + lineas.join("\n")
   );
-}
-
-function normalizarTexto(str = "") {
-  return String(str)
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9\s.]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 function extraerCantidadEnTexto(texto) {
@@ -413,15 +472,66 @@ export async function procesarMensajeEntrante({
   empresaId,
   telefono,
   mensaje,
+  phoneNumberId = null,
+  adminPhone = null,
 }) {
   const texto = String(mensaje || "").trim();
   const lower = texto.toLowerCase();
-  const generalSession = getSession("general", empresaId || 1, telefono);
+  const limpio = normalizarTexto(texto);
+  const empId = Number(empresaId || 1);
+
+  const generalSession = getSession("general", empId, telefono);
+  let rubroResuelto = rubro;
+
+  if (!rubroResuelto || rubroResuelto === "general") {
+    if (
+      generalSession.rubroActivo &&
+      RUBROS_VALIDOS.has(generalSession.rubroActivo)
+    ) {
+      rubroResuelto = generalSession.rubroActivo;
+    }
+  }
+
+  const rubroEfectivo = rubroResuelto || "general";
+
+  // Permitir reactivar el bot si estaba derivado a humano
+  if (["reactivar bot", "volver al bot", "activar bot"].includes(limpio)) {
+    await resolverDerivacion({
+      rubro: rubroEfectivo,
+      empresaId: empId,
+      telefono,
+    });
+    const s = getSession(rubroEfectivo, empId, telefono);
+    s.step = "MENU";
+    return {
+      ok: true,
+      rubro: rubroEfectivo,
+      step: "MENU",
+      reply:
+        "✅ Bot reactivado. Escribí *hola* o *menú* para ver las opciones.",
+    };
+  }
+
+  // Si está derivado a humano, no pisamos la conversación del administrador
+  const derivacionActiva = await obtenerDerivacionActiva({
+    rubro: rubroEfectivo,
+    empresaId: empId,
+    telefono,
+  });
+  if (derivacionActiva) {
+    return {
+      ok: true,
+      rubro: rubroEfectivo,
+      derivado: true,
+      silenciado: true,
+      reply: null,
+    };
+  }
 
   // Permitir cambiar de rubro en cualquier momento si el usuario lo pide
   if (
     ["cambiar rubro", "rubros", "otro rubro", "cambiar sistema"].includes(
-      normalizarTexto(texto),
+      limpio,
     )
   ) {
     generalSession.rubroActivo = null;
@@ -433,44 +543,205 @@ export async function procesarMensajeEntrante({
     };
   }
 
-  let rubroResuelto = rubro;
-
-  // Si entra como "general" o sin rubro definido, usar el rubro elegido en sesión o mostrar el selector
   if (!rubroResuelto || rubroResuelto === "general") {
-    if (
-      generalSession.rubroActivo &&
-      RUBROS_VALIDOS.has(generalSession.rubroActivo)
-    ) {
-      rubroResuelto = generalSession.rubroActivo;
-    } else {
-      const elegido = detectarRubroElegido(texto);
-      if (elegido) {
-        generalSession.rubroActivo = elegido;
-        return procesarMensajeEntrante({
-          rubro: elegido,
-          empresaId,
-          telefono,
-          mensaje: "hola",
-        });
-      }
-
-      return {
-        ok: true,
-        rubro: "general",
-        step: "SELECTOR_RUBRO",
-        reply: menuGeneralSelector(),
-      };
+    const elegido = detectarRubroElegido(texto);
+    if (elegido) {
+      generalSession.rubroActivo = elegido;
+      return procesarMensajeEntrante({
+        rubro: elegido,
+        empresaId: empId,
+        telefono,
+        mensaje: "hola",
+        phoneNumberId,
+        adminPhone,
+      });
     }
+
+    return {
+      ok: true,
+      rubro: "general",
+      step: "SELECTOR_RUBRO",
+      reply: menuGeneralSelector(),
+    };
   }
 
-  if (rubroResuelto === "gestorcar") {
-    const contexto = await obtenerContextoGestorCar(empresaId, telefono);
+  // ---------------- SPORTCORE ----------------
+  if (rubroResuelto === "sportcore") {
+    const contexto = await obtenerContextoSportCore(empId, telefono);
     if (!contexto.valida) {
       return { ok: false, reply: contexto.motivo };
     }
 
-    const session = getSession(rubroResuelto, empresaId, telefono);
+    const session = getSession(rubroResuelto, empId, telefono);
+    const nombreClub = contexto.club.short_name || contexto.club.name;
+    const adminDestino = adminPhone || contexto.adminPhone;
+
+    const menuClub = () => {
+      const saludo = contexto.socio
+        ? `¡Hola ${contexto.socio.first_name || ""}! 👋 Te comunicás con *${nombreClub}*.`
+        : `¡Hola! 👋 Bienvenido a *${nombreClub}*.`;
+
+      return (
+        `${saludo}\n\n` +
+        `¿En qué te podemos ayudar?\n` +
+        `1. Consultar estado de socio y cuota (por DNI o N° socio)\n` +
+        `2. Ver mis turnos / reservas\n` +
+        `3. Preguntas frecuentes, dirección y datos del club\n` +
+        `4. Hablar con secretaría / administrador`
+      );
+    };
+
+    if (!texto || ["hola", "menu", "menú", "inicio", "0"].includes(lower)) {
+      session.step = "MENU";
+      return {
+        ok: true,
+        rubro: "sportcore",
+        identificado: Boolean(contexto.socio),
+        step: session.step,
+        reply: menuClub(),
+      };
+    }
+
+    if (session.step === "CONSULTANDO_SOCIO_SC") {
+      session.step = "MENU";
+      const socioInfo = await consultarSocioPorDniOSocio(empId, texto);
+      if (!socioInfo) {
+        return {
+          ok: true,
+          rubro: "sportcore",
+          step: session.step,
+          reply:
+            `No encontré un socio con *"${texto}"* en *${nombreClub}*.\n\n` +
+            menuClub(),
+        };
+      }
+
+      const pagadoHasta = socioInfo.paid_until
+        ? new Date(socioInfo.paid_until).toLocaleDateString("es-AR")
+        : "Sin fecha registrada";
+
+      return {
+        ok: true,
+        rubro: "sportcore",
+        step: session.step,
+        reply:
+          `🏅 *Socio #${socioInfo.member_number || socioInfo.id} — ${socioInfo.first_name || ""} ${socioInfo.last_name || ""}*\n` +
+          `• DNI: ${socioInfo.dni || "N/D"}\n` +
+          `• Estado: *${socioInfo.status || "N/D"}*\n` +
+          `• Al día hasta: *${pagadoHasta}*\n\n` +
+          `Escribí *0* o *menú* para volver atrás.`,
+      };
+    }
+
+    if (
+      lower === "1" ||
+      lower.includes("socio") ||
+      lower.includes("cuota") ||
+      lower.includes("dni")
+    ) {
+      session.step = "CONSULTANDO_SOCIO_SC";
+      return {
+        ok: true,
+        rubro: "sportcore",
+        step: session.step,
+        reply: `🪪 Escribime tu *DNI* o *número de socio* para consultar tu estado en *${nombreClub}*.`,
+      };
+    }
+
+    if (
+      lower === "2" ||
+      lower.includes("turno") ||
+      lower.includes("reserva") ||
+      lower.includes("cancha")
+    ) {
+      const turnos = await consultarTurnosSocioOTelefono(
+        empId,
+        telefono,
+        contexto.socio?.id || null,
+      );
+
+      const lineas = turnos.length
+        ? turnos.map((t) => {
+            const fechaTxt = t.reservation_date
+              ? new Date(t.reservation_date).toLocaleDateString("es-AR")
+              : "";
+            return `• *${fechaTxt}* ${t.start_time || ""}–${t.end_time || ""} | Estado: *${t.status}* | Pago: ${t.payment_status}`;
+          })
+        : [
+            "No encontré turnos registrados asociados a tu teléfono o ficha de socio.",
+          ];
+
+      return {
+        ok: true,
+        rubro: "sportcore",
+        step: session.step,
+        reply: `🎾 *Turnos — ${nombreClub}:*\n${lineas.join("\n")}\n\nEscribí *0* o *menú* para volver atrás.`,
+      };
+    }
+
+    if (
+      lower === "3" ||
+      lower.includes("faq") ||
+      lower.includes("info") ||
+      lower.includes("direccion") ||
+      lower.includes("dirección")
+    ) {
+      const faqs = await consultarFaqsSportCore(empId);
+      const faqsTxt = faqs.length
+        ? faqs.map((f) => `• *${f.question}*: ${f.answer}`).join("\n")
+        : "Consultá con secretaría por horarios, aranceles y disciplinas.";
+
+      const dirTxt = contexto.club.address
+        ? `\n• Dirección: ${contexto.club.address}`
+        : "";
+      const aliasTxt = contexto.club.bank_alias
+        ? `\n• Alias: *${contexto.club.bank_alias}*`
+        : "";
+
+      return {
+        ok: true,
+        rubro: "sportcore",
+        step: session.step,
+        reply: `ℹ️ *${nombreClub}*${dirTxt}${aliasTxt}\n\n${faqsTxt}\n\nEscribí *0* o *menú* para volver atrás.`,
+      };
+    }
+
+    if (
+      lower === "4" ||
+      lower.includes("secretaria") ||
+      lower.includes("secretaría") ||
+      lower.includes("humano") ||
+      lower.includes("admin")
+    ) {
+      return ejecutarDerivacion({
+        rubro: "sportcore",
+        empresaId: empId,
+        phoneNumberId,
+        telefono,
+        adminPhone: adminDestino,
+        motivo: "Consulta derivada a secretaría/administrador del club",
+        nombreDestino: `secretaría de *${nombreClub}*`,
+      });
+    }
+
+    return {
+      ok: true,
+      rubro: "sportcore",
+      step: session.step,
+      reply: menuClub(),
+    };
+  }
+
+  // ---------------- GESTORCAR ----------------
+  if (rubroResuelto === "gestorcar") {
+    const contexto = await obtenerContextoGestorCar(empId, telefono);
+    if (!contexto.valida) {
+      return { ok: false, reply: contexto.motivo };
+    }
+
+    const session = getSession(rubroResuelto, empId, telefono);
     const nombreTaller = contexto.taller.nombre;
+    const adminDestino = adminPhone || contexto.taller.telefono || null;
 
     const menuTaller = () => {
       const saludo = contexto.cliente
@@ -527,7 +798,7 @@ export async function procesarMensajeEntrante({
       const detalle = session.solicitudDraft?.detalle || texto;
 
       const guardada = await registrarSolicitudTurnoOPresupuesto({
-        tallerId: empresaId,
+        tallerId: empId,
         telefono,
         patente: patenteDetectada,
         tipo,
@@ -583,10 +854,7 @@ export async function procesarMensajeEntrante({
       }
 
       if (modo === "ESPERANDO_PATENTE_HISTORIAL") {
-        const hist = await consultarHistorialPorPatente(
-          empresaId,
-          posiblePatente,
-        );
+        const hist = await consultarHistorialPorPatente(empId, posiblePatente);
         if (!hist.encontrada) {
           return {
             ok: true,
@@ -620,7 +888,7 @@ export async function procesarMensajeEntrante({
 
       if (modo === "ESPERANDO_PATENTE_SERVICE") {
         const recs = await consultarRecordatoriosPorPatente(
-          empresaId,
+          empId,
           posiblePatente,
         );
         if (!recs.length) {
@@ -659,7 +927,7 @@ export async function procesarMensajeEntrante({
 
       if (modo === "ESPERANDO_PATENTE_PRESUPUESTO") {
         const info = await consultarPresupuestoYSenaPorPatente(
-          empresaId,
+          empId,
           posiblePatente,
         );
         if (!info.encontrada) {
@@ -697,7 +965,7 @@ export async function procesarMensajeEntrante({
         };
       }
 
-      const resPat = await consultarEstadoPorPatente(empresaId, posiblePatente);
+      const resPat = await consultarEstadoPorPatente(empId, posiblePatente);
       if (!resPat.encontrada) {
         return {
           ok: true,
@@ -835,13 +1103,15 @@ export async function procesarMensajeEntrante({
     }
 
     if (lower === "7" || lower.includes("hablar") || lower.includes("taller")) {
-      return {
-        ok: true,
+      return ejecutarDerivacion({
         rubro: "gestorcar",
-        identificado: Boolean(contexto.cliente),
-        step: session.step,
-        reply: `📞 Derivamos tu consulta con *${nombreTaller}* (${contexto.taller.telefono || "línea del taller"}). Enseguida te responden.`,
-      };
+        empresaId: empId,
+        phoneNumberId,
+        telefono,
+        adminPhone: adminDestino,
+        motivo: "Consulta derivada al taller",
+        nombreDestino: `*${nombreTaller}*`,
+      });
     }
 
     return {
@@ -853,14 +1123,16 @@ export async function procesarMensajeEntrante({
     };
   }
 
+  // ---------------- ECOMMERCE_MT ----------------
   if (rubroResuelto === "ecommerce_mt") {
-    const contexto = await obtenerContextoEcommerceMt(empresaId, telefono);
+    const contexto = await obtenerContextoEcommerceMt(empId, telefono);
     if (!contexto.valida) {
       return { ok: false, reply: contexto.motivo };
     }
 
-    const session = getSession(rubroResuelto, empresaId, telefono);
+    const session = getSession(rubroResuelto, empId, telefono);
     const nombreTienda = contexto.store.name;
+    const adminDestino = adminPhone || contexto.store.whatsapp_number || null;
 
     const menuTienda = () =>
       `¡Hola! 👋 Bienvenido a *${nombreTienda}*.\n\n` +
@@ -882,7 +1154,7 @@ export async function procesarMensajeEntrante({
 
     if (session.step === "BUSCANDO_PRODUCTO_MT") {
       session.step = "MENU";
-      const productos = await buscarProductosEcommerceMt(empresaId, texto);
+      const productos = await buscarProductosEcommerceMt(empId, texto);
       if (!productos.length) {
         return {
           ok: true,
@@ -920,11 +1192,7 @@ export async function procesarMensajeEntrante({
     if (session.step === "CONSULTANDO_PEDIDO_MT") {
       session.step = "MENU";
       const codigo = /^ORD-\d+$/i.test(texto) ? texto : "";
-      const pedido = await consultarPedidoEcommerceMt(
-        empresaId,
-        codigo,
-        telefono,
-      );
+      const pedido = await consultarPedidoEcommerceMt(empId, codigo, telefono);
 
       if (!pedido) {
         return {
@@ -1007,12 +1275,15 @@ export async function procesarMensajeEntrante({
       lower.includes("humano") ||
       lower.includes("tienda")
     ) {
-      return {
-        ok: true,
+      return ejecutarDerivacion({
         rubro: "ecommerce_mt",
-        step: session.step,
-        reply: `💬 Derivamos tu consulta con *${nombreTienda}* (${contexto.store.whatsapp_number || "canal oficial"}). Enseguida te responden.`,
-      };
+        empresaId: empId,
+        phoneNumberId,
+        telefono,
+        adminPhone: adminDestino,
+        motivo: "Consulta derivada a la tienda",
+        nombreDestino: `*${nombreTienda}*`,
+      });
     }
 
     return {
@@ -1023,9 +1294,10 @@ export async function procesarMensajeEntrante({
     };
   }
 
+  // ---------------- NUDO ----------------
   if (rubroResuelto === "nudo") {
     const contexto = await obtenerContextoNudo(telefono);
-    const session = getSession(rubroResuelto, empresaId || 1, telefono);
+    const session = getSession(rubroResuelto, empId, telefono);
 
     const menuNudo = () =>
       `¡Hola! 👋 Bienvenido a *${contexto.nombreTienda}*.\n\n` +
@@ -1117,12 +1389,15 @@ export async function procesarMensajeEntrante({
     }
 
     if (lower === "3" || lower.includes("hablar") || lower.includes("tienda")) {
-      return {
-        ok: true,
+      return ejecutarDerivacion({
         rubro: "nudo",
-        step: session.step,
-        reply: `💬 Derivamos tu consulta con *${contexto.nombreTienda}*. Enseguida te responden.`,
-      };
+        empresaId: empId,
+        phoneNumberId,
+        telefono,
+        adminPhone,
+        motivo: "Consulta derivada a la tienda",
+        nombreDestino: `*${contexto.nombreTienda}*`,
+      });
     }
 
     return {
@@ -1133,9 +1408,10 @@ export async function procesarMensajeEntrante({
     };
   }
 
+  // ---------------- AGRO ----------------
   if (rubroResuelto === "agro") {
-    const contexto = await obtenerContextoAgro(empresaId);
-    const session = getSession(rubroResuelto, empresaId || 1, telefono);
+    const contexto = await obtenerContextoAgro(empId);
+    const session = getSession(rubroResuelto, empId, telefono);
     const nombreCampo = contexto.field.name;
 
     const menuAgro = () =>
@@ -1205,7 +1481,7 @@ export async function procesarMensajeEntrante({
       lower.includes("galpon") ||
       lower.includes("galpón")
     ) {
-      const items = await consultarStockInsumosAgro(empresaId);
+      const items = await consultarStockInsumosAgro(empId);
       if (!items.length) {
         return {
           ok: true,
@@ -1237,7 +1513,7 @@ export async function procesarMensajeEntrante({
       lower.includes("campaña") ||
       lower.includes("agricultura")
     ) {
-      const lotes = await consultarLotesYCampanasAgro(empresaId);
+      const lotes = await consultarLotesYCampanasAgro(empId);
       if (!lotes.length) {
         return {
           ok: true,
@@ -1304,6 +1580,7 @@ export async function procesarMensajeEntrante({
     };
   }
 
+  // ---------------- MAYORISTA ----------------
   if (rubroResuelto !== "mayorista") {
     return {
       ok: true,
@@ -1313,12 +1590,12 @@ export async function procesarMensajeEntrante({
     };
   }
 
-  const contexto = await obtenerContextoMayorista(empresaId, telefono);
+  const contexto = await obtenerContextoMayorista(empId, telefono);
   if (!contexto.valida) {
     return { ok: false, reply: contexto.motivo };
   }
 
-  const session = getSession(rubroResuelto, empresaId, telefono);
+  const session = getSession(rubroResuelto, empId, telefono);
 
   if (!texto || ["hola", "menu", "menú", "inicio", "0"].includes(lower)) {
     session.step = "MENU";
@@ -1341,7 +1618,7 @@ export async function procesarMensajeEntrante({
       lower.includes("catalogo") ||
       lower.includes("catálogo")
     ) {
-      const catalogo = await listarCatalogoCorto(empresaId, "MINORISTA");
+      const catalogo = await listarCatalogoCorto(empId, "MINORISTA");
       return {
         ok: true,
         rubro: "mayorista",
@@ -1377,16 +1654,15 @@ export async function procesarMensajeEntrante({
       lower.includes("venta") ||
       lower.includes("alta")
     ) {
-      return {
-        ok: true,
+      return ejecutarDerivacion({
         rubro: "mayorista",
-        identificado: false,
-        listaPrecios: "MINORISTA",
-        step: session.step,
-        reply:
-          `🤝 *Alta como comercio / ventas mayoristas*\n` +
-          `Dejanos el nombre de tu comercio y zona para que el equipo de ventas te contacte y asigne tu lista.\n\nEscribí *0* o *menú* para volver atrás.`,
-      };
+        empresaId: empId,
+        phoneNumberId,
+        telefono,
+        adminPhone,
+        motivo: "Solicitud de alta mayorista / contacto ventas",
+        nombreDestino: `ventas de *${contexto.distribuidora.nombre_fantasia}*`,
+      });
     }
 
     return {
@@ -1425,7 +1701,7 @@ export async function procesarMensajeEntrante({
         .join("\n");
 
       const resultado = await registrarPedidoMayorista({
-        distribuidoraId: empresaId,
+        distribuidoraId: empId,
         cliente: contexto.cliente,
         listaPrecios: contexto.listaPrecios,
         items: itemsListos,
@@ -1487,7 +1763,7 @@ export async function procesarMensajeEntrante({
     const editado = await intentarEditarBorrador(
       texto,
       session,
-      empresaId,
+      empId,
       contexto.listaPrecios,
     );
     if (editado) {
@@ -1510,7 +1786,7 @@ export async function procesarMensajeEntrante({
 
   if (session.step === "ARMANDO_PEDIDO") {
     const productos = await obtenerProductosDistribuidora(
-      empresaId,
+      empId,
       contexto.listaPrecios,
     );
     const interpretacion = await interpretarPedidoConIA(texto, productos);
@@ -1620,10 +1896,7 @@ export async function procesarMensajeEntrante({
     lower.includes("stock") ||
     lower.includes("precio")
   ) {
-    const catalogo = await listarCatalogoCorto(
-      empresaId,
-      contexto.listaPrecios,
-    );
+    const catalogo = await listarCatalogoCorto(empId, contexto.listaPrecios);
     return {
       ok: true,
       rubro: "mayorista",
@@ -1659,14 +1932,15 @@ export async function procesarMensajeEntrante({
     lower.includes("humano") ||
     lower.includes("operador")
   ) {
-    return {
-      ok: true,
+    return ejecutarDerivacion({
       rubro: "mayorista",
-      identificado: true,
-      listaPrecios: contexto.listaPrecios,
-      step: session.step,
-      reply: `🙋‍♂️ Derivamos tu consulta con el equipo de *${contexto.distribuidora.nombre_fantasia}*. Enseguida te responden por acá.`,
-    };
+      empresaId: empId,
+      phoneNumberId,
+      telefono,
+      adminPhone,
+      motivo: "Consulta derivada a operador de la distribuidora",
+      nombreDestino: `el equipo de *${contexto.distribuidora.nombre_fantasia}*`,
+    });
   }
 
   return {

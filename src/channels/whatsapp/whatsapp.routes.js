@@ -21,7 +21,6 @@ router.get("/webhook", (req, res) => {
 });
 
 router.post("/webhook", async (req, res) => {
-  // Respondemos 200 de inmediato para evitar reintentos innecesarios de Meta
   res.status(200).json({ ok: true });
 
   try {
@@ -39,21 +38,44 @@ router.post("/webhook", async (req, res) => {
           if (!from || msg.type !== "text") continue;
 
           const texto = msg?.text?.body || "";
-          const { rubro, empresaId } =
-            resolverDestinoPorPhoneNumberId(phoneNumberId);
+          const destino = await resolverDestinoPorPhoneNumberId(phoneNumberId);
+
+          if (destino.status === "INACTIVE" || destino.status === "PAUSED") {
+            continue;
+          }
 
           const resultado = await procesarMensajeEntrante({
-            rubro,
-            empresaId,
+            rubro: destino.rubro,
+            empresaId: destino.empresaId,
             telefono: from,
             mensaje: texto,
+            phoneNumberId: destino.phoneNumberId || phoneNumberId,
+            adminPhone: destino.adminPhone,
           });
+
+          if (resultado?.silenciado) {
+            continue;
+          }
 
           if (resultado?.reply) {
             await enviarTextoWhatsApp({
               to: from,
               body: resultado.reply,
-              phoneNumberId,
+              phoneNumberId: destino.phoneNumberId || phoneNumberId,
+              accessToken: destino.accessToken,
+            });
+          }
+
+          if (
+            resultado?.derivado &&
+            resultado?.notificacionAdmin &&
+            destino.adminPhone
+          ) {
+            await enviarTextoWhatsApp({
+              to: destino.adminPhone,
+              body: resultado.notificacionAdmin,
+              phoneNumberId: destino.phoneNumberId || phoneNumberId,
+              accessToken: destino.accessToken,
             });
           }
         }

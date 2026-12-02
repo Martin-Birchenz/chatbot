@@ -94,12 +94,27 @@ export const agroPool = crearPoolDesdeConfig({
   connectionLimit: 10,
 });
 
+// SportCore / Core Deportivo (clubesdb)
+export const sportCorePool = crearPoolDesdeConfig({
+  host: process.env.SPORTCORE_DB_HOST || process.env.DB_HOST || "127.0.0.1",
+  port: process.env.SPORTCORE_DB_PORT || process.env.DB_PORT || 3306,
+  user: process.env.SPORTCORE_DB_USER || process.env.DB_USER || "root",
+  password: process.env.SPORTCORE_DB_PASSWORD ?? process.env.DB_PASSWORD ?? "",
+  database: process.env.SPORTCORE_DB_NAME || "clubesdb",
+  sslEnabled:
+    process.env.SPORTCORE_DB_SSL !== undefined
+      ? process.env.SPORTCORE_DB_SSL === "true"
+      : process.env.DB_SSL === "true",
+  connectionLimit: 10,
+});
+
 export function getPoolByRubro(rubro) {
   if (rubro === "gestorcar") return gestorCarPool;
   if (rubro === "mayorista") return mayoristaPool;
   if (rubro === "ecommerce_mt") return ecommerceMtPool;
   if (rubro === "nudo") return nudoPool;
   if (rubro === "agro") return agroPool;
+  if (rubro === "sportcore") return sportCorePool;
   throw new Error(
     `No hay pool de base de datos configurado para el rubro "${rubro}"`,
   );

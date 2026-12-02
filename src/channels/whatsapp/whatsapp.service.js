@@ -1,46 +1,44 @@
+import { resolverTenantPorPhoneNumberId } from "../../core/tenants.store.js";
+
 const GRAPH_API_VERSION = process.env.WHATSAPP_API_VERSION || "v21.0";
 
-export function resolverDestinoPorPhoneNumberId(phoneNumberId) {
-  const rawMap = process.env.WHATSAPP_RUBRO_MAP;
-  if (rawMap && phoneNumberId) {
-    try {
-      const parsed = JSON.parse(rawMap);
-      if (parsed[String(phoneNumberId)]) {
-        return parsed[String(phoneNumberId)];
-      }
-    } catch {
-      // Si el JSON del env está mal formado, cae al fallback
-    }
-  }
-
+export async function resolverDestinoPorPhoneNumberId(phoneNumberId) {
+  const tenant = await resolverTenantPorPhoneNumberId(phoneNumberId);
   return {
-    rubro: process.env.WHATSAPP_DEFAULT_RUBRO || "mayorista",
-    empresaId: Number(process.env.WHATSAPP_DEFAULT_EMPRESA_ID || 1),
+    rubro: tenant.rubro,
+    empresaId: tenant.empresaId,
+    phoneNumberId: tenant.phoneNumberId || phoneNumberId || null,
+    accessToken: tenant.accessToken || process.env.WHATSAPP_TOKEN || null,
+    adminPhone: tenant.adminPhone || null,
+    status: tenant.status || "ACTIVE",
+    nombreCliente: tenant.nombreCliente || null,
+    source: tenant.source,
   };
 }
 
-export async function enviarTextoWhatsApp({ to, body, phoneNumberId }) {
-  const token = process.env.WHATSAPP_TOKEN;
+export async function enviarTextoWhatsApp({
+  to,
+  body,
+  phoneNumberId,
+  accessToken = null,
+}) {
   const senderId = phoneNumberId || process.env.WHATSAPP_PHONE_NUMBER_ID;
+  let token = accessToken || process.env.WHATSAPP_TOKEN;
+
+  if (!token && senderId) {
+    const tenant = await resolverTenantPorPhoneNumberId(senderId);
+    token = tenant.accessToken || process.env.WHATSAPP_TOKEN;
+  }
 
   if (!token || !senderId) {
-    console.warn("[WHATSAPP] Falta WHATSAPP_TOKEN o WHATSAPP_PHONE_NUMBER_ID");
+    console.warn("[WHATSAPP] Falta accessToken o phoneNumberId");
     return {
       enviado: false,
-      motivo: "Faltan credenciales de WhatsApp en entorno",
+      motivo: "Faltan credenciales de WhatsApp para el tenant/entorno",
     };
   }
 
   const url = `https://graph.facebook.com/${GRAPH_API_VERSION}/${senderId}/messages`;
-
-  console.log(
-    "[DEBUG WHATSAPP] Enviando desde senderId:",
-    senderId,
-    "| Destino:",
-    to,
-    "| Display:",
-    phoneNumberId,
-  );
 
   const res = await fetch(url, {
     method: "POST",
