@@ -8,6 +8,28 @@ import { resolverDerivacion } from "../core/handoff.service.js";
 
 const router = Router();
 
+function requireHubAdminKey(req, res, next) {
+  const expectedKey = process.env.HUB_ADMIN_KEY;
+  if (!expectedKey) {
+    return res.status(500).json({
+      ok: false,
+      error: "HUB_ADMIN_KEY no está configurada en el servidor",
+    });
+  }
+
+  const providedKey = req.headers["x-admin-key"];
+  if (!providedKey || providedKey !== expectedKey) {
+    return res.status(401).json({
+      ok: false,
+      error: "No autorizado para gestionar tenants",
+    });
+  }
+
+  return next();
+}
+
+router.use(requireHubAdminKey);
+
 router.get("/", async (req, res) => {
   try {
     const tenants = await listarTenantsWhatsApp();
