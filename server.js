@@ -18,12 +18,16 @@ import greenApiRoutes from "./src/channels/greenapi/greenapi.routes.js";
 import twilioRoutes from "./src/channels/twilio/twilio.routes.js";
 import vonageRoutes from "./src/channels/vonage/vonage.routes.js";
 import tenantsRoutes from "./src/routes/tenants.routes.js";
+import mensajesRoutes from "./src/routes/mensajes.routes.js";
+import templatesRoutes from "./src/routes/templates.routes.js";
 
 app.get("/api/health", (req, res) => {
   res.status(200).json({ ok: true, service: "mb-chatbot-motor" });
 });
 
 app.use("/api/tenants", tenantsRoutes);
+app.use("/api/mensajes", mensajesRoutes);
+app.use("/api/templates", templatesRoutes);
 app.use("/api/simulator", simulatorRoutes);
 app.use("/api/webhooks/whatsapp", whatsappRoutes);
 app.use("/api/webhooks/greenapi", greenApiRoutes);

@@ -8,6 +8,7 @@ export async function resolverDestinoPorPhoneNumberId(phoneNumberId) {
     rubro: tenant.rubro,
     empresaId: tenant.empresaId,
     phoneNumberId: tenant.phoneNumberId || phoneNumberId || null,
+    wabaId: tenant.wabaId || null,
     accessToken: tenant.accessToken || process.env.WHATSAPP_TOKEN || null,
     adminPhone: tenant.adminPhone || null,
     status: tenant.status || "ACTIVE",
@@ -49,7 +50,7 @@ export async function enviarTextoWhatsApp({
     body: JSON.stringify({
       messaging_product: "whatsapp",
       recipient_type: "individual",
-      to: String(to),
+      to: String(to).replace(/\D/g, ""),
       type: "text",
       text: {
         preview_url: false,
@@ -64,5 +65,9 @@ export async function enviarTextoWhatsApp({
     return { enviado: false, status: res.status, error: data };
   }
 
-  return { enviado: true, data };
+  const metaMessageId = Array.isArray(data?.messages)
+    ? data.messages[0]?.id || null
+    : null;
+
+  return { enviado: true, metaMessageId, data };
 }

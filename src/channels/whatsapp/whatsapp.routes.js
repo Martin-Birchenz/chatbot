@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { procesarMensajeEntrante } from "../../core/engine.js";
+import { guardarMensajeWhatsApp } from "../../core/mensajes.service.js";
 import {
   enviarTextoWhatsApp,
   resolverDestinoPorPhoneNumberId,
@@ -31,15 +32,37 @@ router.post("/webhook", async (req, res) => {
       for (const change of changes) {
         const value = change?.value || {};
         const phoneNumberId = value?.metadata?.phone_number_id || null;
+        const contacts = Array.isArray(value?.contacts) ? value.contacts : [];
         const messages = Array.isArray(value?.messages) ? value.messages : [];
 
         for (const msg of messages) {
           const from = msg?.from;
-          if (!from || msg.type !== "text") continue;
+          if (!from) continue;
 
-          const texto = msg?.text?.body || "";
+          const contactoMatch = contacts.find((c) => c?.wa_id === from);
+          const clienteNombre = contactoMatch?.profile?.name || null;
+          const tipo = msg.type || "text";
+          const texto =
+            tipo === "text"
+              ? msg?.text?.body || ""
+              : msg?.[tipo]?.caption || `[${tipo}]`;
+
           const destino = await resolverDestinoPorPhoneNumberId(phoneNumberId);
+          const activePhoneId = destino.phoneNumberId || phoneNumberId;
 
+          await guardarMensajeWhatsApp({
+            rubro: destino.rubro,
+            empresaId: destino.empresaId,
+            phoneNumberId: activePhoneId,
+            clienteTelefono: from,
+            clienteNombre,
+            direccion: "IN",
+            contenido: texto,
+            tipo,
+            metaMessageId: msg?.id || null,
+          });
+
+          if (tipo !== "text") continue;
           if (destino.status === "INACTIVE" || destino.status === "PAUSED") {
             continue;
           }
@@ -49,7 +72,7 @@ router.post("/webhook", async (req, res) => {
             empresaId: destino.empresaId,
             telefono: from,
             mensaje: texto,
-            phoneNumberId: destino.phoneNumberId || phoneNumberId,
+            phoneNumberId: activePhoneId,
             adminPhone: destino.adminPhone,
           });
 
@@ -58,12 +81,26 @@ router.post("/webhook", async (req, res) => {
           }
 
           if (resultado?.reply) {
-            await enviarTextoWhatsApp({
+            const envio = await enviarTextoWhatsApp({
               to: from,
               body: resultado.reply,
-              phoneNumberId: destino.phoneNumberId || phoneNumberId,
+              phoneNumberId: activePhoneId,
               accessToken: destino.accessToken,
             });
+
+            if (envio?.enviado) {
+              await guardarMensajeWhatsApp({
+                rubro: destino.rubro,
+                empresaId: destino.empresaId,
+                phoneNumberId: activePhoneId,
+                clienteTelefono: from,
+                clienteNombre,
+                direccion: "OUT",
+                contenido: resultado.reply,
+                tipo: "text",
+                metaMessageId: envio.metaMessageId || null,
+              });
+            }
           }
 
           if (
@@ -74,7 +111,7 @@ router.post("/webhook", async (req, res) => {
             await enviarTextoWhatsApp({
               to: destino.adminPhone,
               body: resultado.notificacionAdmin,
-              phoneNumberId: destino.phoneNumberId || phoneNumberId,
+              phoneNumberId: activePhoneId,
               accessToken: destino.accessToken,
             });
           }
