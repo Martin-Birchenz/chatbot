@@ -188,15 +188,27 @@ export async function resolverCredencialesTenant({ rubro, empresaId }) {
 
   const tenant = await obtenerTenantPorRubroYEmpresa(rubroClean, empId);
 
+  if (!tenant) {
+    throw new Error("No existe un tenant registrado para esta empresa");
+  }
+
+  if (!tenant.phone_number_id || !tenant.access_token) {
+    throw new Error(
+      "El tenant no tiene número o token de WhatsApp configurado",
+    );
+  }
+
+  if (tenant.status !== "ACTIVE") {
+    throw new Error("El número de WhatsApp de esta empresa no está activo");
+  }
+
   return {
     rubro: rubroClean,
     empresaId: empId,
-    phoneNumberId:
-      tenant?.phone_number_id || process.env.WHATSAPP_PHONE_NUMBER_ID || null,
-    wabaId: tenant?.waba_id || process.env.WHATSAPP_WABA_ID || null,
-    accessToken: tenant?.access_token || process.env.WHATSAPP_TOKEN || null,
-    adminPhone:
-      tenant?.admin_phone || process.env.WHATSAPP_DEFAULT_ADMIN_PHONE || null,
-    status: tenant?.status || "ACTIVE",
+    phoneNumberId: tenant.phone_number_id,
+    wabaId: tenant.waba_id,
+    accessToken: tenant.access_token,
+    adminPhone: tenant.admin_phone,
+    status: tenant.status,
   };
 }

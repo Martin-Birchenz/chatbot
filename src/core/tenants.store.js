@@ -105,45 +105,47 @@ function resolverDesdeEnvFallback(phoneNumberId) {
 export async function resolverTenantPorPhoneNumberId(phoneNumberId) {
   await asegurarTablasMultiTenant();
 
-  if (phoneNumberId) {
-    const [rows] = await pool.query(
-      `SELECT
-         id,
-         rubro,
-         empresa_id,
-         nombre_cliente,
-         phone_number_id,
-         waba_id,
-         display_phone,
-         access_token,
-         admin_phone,
-         status
-       FROM whatsapp_tenants
-       WHERE phone_number_id = ?
-       LIMIT 1`,
-      [String(phoneNumberId)],
-    );
-
-    if (rows[0]) {
-      const row = rows[0];
-      return {
-        id: row.id,
-        rubro: row.rubro,
-        empresaId: Number(row.empresa_id),
-        nombreCliente: row.nombre_cliente,
-        phoneNumberId: row.phone_number_id,
-        wabaId: row.waba_id,
-        displayPhone: row.display_phone,
-        accessToken: row.access_token || process.env.WHATSAPP_TOKEN || null,
-        adminPhone:
-          row.admin_phone || process.env.WHATSAPP_DEFAULT_ADMIN_PHONE || null,
-        status: row.status,
-        source: "database",
-      };
-    }
+  if (!phoneNumberId) {
+    throw new Error("phone_number_id no proporcionado");
   }
 
-  return resolverDesdeEnvFallback(phoneNumberId);
+  const [rows] = await pool.query(
+    `SELECT
+       id,
+       rubro,
+       empresa_id,
+       nombre_cliente,
+       phone_number_id,
+       waba_id,
+       display_phone,
+       access_token,
+       admin_phone,
+       status
+     FROM whatsapp_tenants
+     WHERE phone_number_id = ?
+     LIMIT 1`,
+    [String(phoneNumberId)],
+  );
+
+  if (!rows[0]) {
+    throw new Error(`Número de WhatsApp no registrado: ${phoneNumberId}`);
+  }
+
+  const row = rows[0];
+
+  return {
+    id: row.id,
+    rubro: row.rubro,
+    empresaId: Number(row.empresa_id),
+    nombreCliente: row.nombre_cliente,
+    phoneNumberId: row.phone_number_id,
+    wabaId: row.waba_id,
+    displayPhone: row.display_phone,
+    accessToken: row.access_token,
+    adminPhone: row.admin_phone,
+    status: row.status,
+    source: "database",
+  };
 }
 
 export async function obtenerTenantPorRubroYEmpresa(rubro, empresaId) {
