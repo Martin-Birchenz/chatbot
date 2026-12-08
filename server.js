@@ -14,9 +14,6 @@ app.use(express.urlencoded({ extended: true }));
 
 import simulatorRoutes from "./src/channels/simulator/simulator.routes.js";
 import whatsappRoutes from "./src/channels/whatsapp/whatsapp.routes.js";
-import greenApiRoutes from "./src/channels/greenapi/greenapi.routes.js";
-import twilioRoutes from "./src/channels/twilio/twilio.routes.js";
-import vonageRoutes from "./src/channels/vonage/vonage.routes.js";
 import tenantsRoutes from "./src/routes/tenants.routes.js";
 import mensajesRoutes from "./src/routes/mensajes.routes.js";
 import templatesRoutes from "./src/routes/templates.routes.js";
@@ -30,9 +27,6 @@ app.use("/api/mensajes", mensajesRoutes);
 app.use("/api/templates", templatesRoutes);
 app.use("/api/simulator", simulatorRoutes);
 app.use("/api/webhooks/whatsapp", whatsappRoutes);
-app.use("/api/webhooks/greenapi", greenApiRoutes);
-app.use("/api/webhooks/twilio", twilioRoutes);
-app.use("/api/webhooks/vonage", vonageRoutes);
 
 async function startServer() {
   try {
