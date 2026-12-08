@@ -30,11 +30,44 @@ function requireHubAdminKey(req, res, next) {
   return next();
 }
 
+function mapEstadoNormalizado(rawEstado) {
+  const normalized = String(rawEstado || "ACTIVE")
+    .trim()
+    .toUpperCase();
+  if (normalized === "ACTIVE" || normalized === "ACTIVO") return "activo";
+  if (normalized === "PAUSED" || normalized === "PAUSADO") return "pausado";
+  if (normalized === "INACTIVE" || normalized === "INACTIVO") return "inactivo";
+  return "inactivo";
+}
+
+function formatTenantListItem(row) {
+  if (!row) return null;
+  const { access_token, accessToken, ...safeRow } = row;
+  const hasToken =
+    typeof row.hasToken === "boolean"
+      ? row.hasToken
+      : Boolean(row.has_token) || Boolean(access_token || accessToken);
+
+  return {
+    ...safeRow,
+    empresaId: Number(row.empresaId ?? row.empresa_id ?? 0) || null,
+    nombreMostrar:
+      row.nombreMostrar ?? row.nombre_mostrar ?? row.nombre_cliente ?? "",
+    phoneNumberId: row.phoneNumberId ?? row.phone_number_id ?? null,
+    wabaId: row.wabaId ?? row.waba_id ?? null,
+    displayPhone: row.displayPhone ?? row.display_phone ?? null,
+    adminPhone: row.adminPhone ?? row.admin_phone ?? null,
+    estado: mapEstadoNormalizado(row.estado ?? row.status),
+    hasToken,
+  };
+}
+
 router.use(requireAdminKey);
 
 router.get("/", async (req, res) => {
   try {
-    const tenants = await listarTenantsWhatsApp();
+    const rawTenants = await listarTenantsWhatsApp();
+    const tenants = (rawTenants || []).map(formatTenantListItem);
     return res.json({ ok: true, tenants });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message });

@@ -56,49 +56,45 @@ export async function asegurarTablasMultiTenant() {
   tablasInicializadas = true;
 }
 
-function resolverDesdeEnvFallback(phoneNumberId) {
-  const rawMap = process.env.WHATSAPP_RUBRO_MAP;
-  if (rawMap && phoneNumberId) {
-    try {
-      const parsed = JSON.parse(rawMap);
-      const entry = parsed[String(phoneNumberId)];
-      if (entry) {
-        return {
-          rubro: entry.rubro || process.env.WHATSAPP_DEFAULT_RUBRO || "general",
-          empresaId: Number(
-            entry.empresaId ??
-              entry.empresa_id ??
-              process.env.WHATSAPP_DEFAULT_EMPRESA_ID ??
-              1,
-          ),
-          phoneNumberId: String(phoneNumberId),
-          wabaId: entry.wabaId || entry.waba_id || null,
-          accessToken:
-            entry.accessToken ||
-            entry.access_token ||
-            process.env.WHATSAPP_TOKEN ||
-            null,
-          adminPhone: entry.adminPhone || entry.admin_phone || null,
-          status: entry.status || "ACTIVE",
-          source: "env_map",
-        };
-      }
-    } catch {
-      // Ignora JSON inválido y cae al default
-    }
+function normalizarStatusDb(rawStatus) {
+  const val = String(rawStatus || "")
+    .trim()
+    .toUpperCase();
+  if (val === "ACTIVE" || val === "ACTIVO" || val === "TRUE" || val === "1") {
+    return "ACTIVE";
   }
+  if (val === "PAUSED" || val === "PAUSADO") {
+    return "PAUSED";
+  }
+  if (
+    val === "INACTIVE" ||
+    val === "INACTIVO" ||
+    val === "FALSE" ||
+    val === "0"
+  ) {
+    return "INACTIVE";
+  }
+  return null;
+}
+
+function mapTenantRow(row) {
+  if (!row) return null;
+  const hasToken =
+    typeof row.has_token !== "undefined"
+      ? Boolean(row.has_token)
+      : Boolean(row.access_token);
 
   return {
-    rubro: process.env.WHATSAPP_DEFAULT_RUBRO || "general",
-    empresaId: Number(process.env.WHATSAPP_DEFAULT_EMPRESA_ID || 1),
-    phoneNumberId: phoneNumberId
-      ? String(phoneNumberId)
-      : process.env.WHATSAPP_PHONE_NUMBER_ID || null,
-    wabaId: process.env.WHATSAPP_WABA_ID || null,
-    accessToken: process.env.WHATSAPP_TOKEN || null,
-    adminPhone: process.env.WHATSAPP_DEFAULT_ADMIN_PHONE || null,
-    status: "ACTIVE",
-    source: "env_default",
+    id: row.id,
+    rubro: row.rubro,
+    empresaId: Number(row.empresa_id),
+    nombreMostrar: row.nombre_cliente || "",
+    phoneNumberId: row.phone_number_id || null,
+    wabaId: row.waba_id || null,
+    displayPhone: row.display_phone || null,
+    adminPhone: row.admin_phone || null,
+    status: row.status,
+    hasToken,
   };
 }
 
@@ -164,9 +160,9 @@ export async function obtenerTenantPorRubroYEmpresa(rubro, empresaId) {
        status
      FROM whatsapp_tenants
      WHERE rubro = ? AND empresa_id = ?
-     ORDER BY id DESC
+     ORDER BY CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END, id DESC
      LIMIT 1`,
-    [String(rubro), Number(empresaId)],
+    [String(rubro).trim().toLowerCase(), Number(empresaId)],
   );
   return rows[0] || null;
 }
@@ -182,14 +178,16 @@ export async function vincularClienteWhatsApp(payload = {}) {
     payload.phoneNumberId || payload.phone_number_id || null;
   const wabaId = payload.wabaId || payload.waba_id || null;
   const displayPhone = payload.displayPhone || payload.display_phone || null;
-  const nombreCliente = payload.nombreCliente || payload.nombre_cliente || null;
+  const nombreCliente =
+    payload.nombreMostrar ??
+    payload.nombre_mostrar ??
+    payload.nombreCliente ??
+    payload.nombre_cliente ??
+    null;
   const accessToken = payload.accessToken || payload.access_token || null;
   const adminPhone = payload.adminPhone || payload.admin_phone || null;
-  const status = ["ACTIVE", "PAUSED", "INACTIVE"].includes(
-    String(payload.status || "ACTIVE").toUpperCase(),
-  )
-    ? String(payload.status || "ACTIVE").toUpperCase()
-    : "ACTIVE";
+  const status =
+    normalizarStatusDb(payload.status ?? payload.estado) || "ACTIVE";
 
   if (!RUBROS_SOPORTADOS.has(rubro)) {
     throw new Error(`Rubro inválido o no soportado: "${rubro}"`);
@@ -225,7 +223,12 @@ export async function vincularClienteWhatsApp(payload = {}) {
       ],
     );
 
-    return resolverTenantPorPhoneNumberId(String(phoneNumberId));
+    const row = await resolverTenantPorPhoneNumberId(String(phoneNumberId));
+    return {
+      ...row,
+      nombreMostrar: row.nombreCliente || "",
+      hasToken: Boolean(row.accessToken),
+    };
   }
 
   const [res] = await pool.query(
@@ -249,20 +252,56 @@ export async function vincularClienteWhatsApp(payload = {}) {
     rubro,
     empresaId,
     nombreCliente,
+    nombreMostrar: nombreCliente || "",
     phoneNumberId: null,
     wabaId,
     displayPhone,
     adminPhone,
     status,
+    hasToken: Boolean(accessToken),
     source: "database",
   };
 }
 
-export async function actualizarEstadoTenant({ id, phoneNumberId, status }) {
+export async function actualizarEstadoTenant(payload = {}) {
   await asegurarTablasMultiTenant();
-  const estado = String(status || "").toUpperCase();
-  if (!["ACTIVE", "PAUSED", "INACTIVE"].includes(estado)) {
-    throw new Error(`Estado inválido: "${estado}"`);
+
+  const rawEstado =
+    payload.status ??
+    payload.estado ??
+    (typeof payload.activo === "boolean"
+      ? payload.activo
+        ? "ACTIVE"
+        : "PAUSED"
+      : undefined);
+
+  const estado = normalizarStatusDb(rawEstado);
+  if (!estado) {
+    throw new Error(`Estado inválido: "${rawEstado}"`);
+  }
+
+  const id = payload.id ? Number(payload.id) : null;
+  const phoneNumberId =
+    payload.phoneNumberId || payload.phone_number_id || null;
+  const rubro = payload.rubro
+    ? String(payload.rubro).trim().toLowerCase()
+    : null;
+  const empresaId = Number(payload.empresaId ?? payload.empresa_id) || null;
+
+  if (id) {
+    await pool.query(`UPDATE whatsapp_tenants SET status = ? WHERE id = ?`, [
+      estado,
+      id,
+    ]);
+    const [rows] = await pool.query(
+      `SELECT
+         id, rubro, empresa_id, nombre_cliente, phone_number_id, waba_id,
+         display_phone, admin_phone, status,
+         CASE WHEN access_token IS NOT NULL AND access_token <> '' THEN 1 ELSE 0 END AS has_token
+       FROM whatsapp_tenants WHERE id = ? LIMIT 1`,
+      [id],
+    );
+    return mapTenantRow(rows[0] || null);
   }
 
   if (phoneNumberId) {
@@ -270,23 +309,29 @@ export async function actualizarEstadoTenant({ id, phoneNumberId, status }) {
       `UPDATE whatsapp_tenants SET status = ? WHERE phone_number_id = ?`,
       [estado, String(phoneNumberId)],
     );
-    return resolverTenantPorPhoneNumberId(String(phoneNumberId));
+    const row = await resolverTenantPorPhoneNumberId(String(phoneNumberId));
+    return {
+      ...row,
+      nombreMostrar: row.nombreCliente || "",
+      hasToken: Boolean(row.accessToken),
+    };
   }
 
-  if (id) {
-    await pool.query(`UPDATE whatsapp_tenants SET status = ? WHERE id = ?`, [
-      estado,
-      Number(id),
-    ]);
-    const [rows] = await pool.query(
-      `SELECT id, rubro, empresa_id, nombre_cliente, phone_number_id, waba_id, display_phone, admin_phone, status
-       FROM whatsapp_tenants WHERE id = ? LIMIT 1`,
-      [Number(id)],
+  if (rubro && empresaId) {
+    await pool.query(
+      `UPDATE whatsapp_tenants SET status = ? WHERE rubro = ? AND empresa_id = ?`,
+      [estado, rubro, empresaId],
     );
-    return rows[0] || null;
+    const row = await obtenerTenantPorRubroYEmpresa(rubro, empresaId);
+    return row
+      ? {
+          ...mapTenantRow(row),
+          hasToken: Boolean(row.access_token),
+        }
+      : null;
   }
 
-  throw new Error("Debe indicar id o phoneNumberId");
+  throw new Error("Debe indicar id, phoneNumberId o rubro + empresaId");
 }
 
 export async function listarTenantsWhatsApp() {
@@ -302,57 +347,114 @@ export async function listarTenantsWhatsApp() {
        display_phone,
        admin_phone,
        status,
+       CASE WHEN access_token IS NOT NULL AND access_token <> '' THEN 1 ELSE 0 END AS has_token,
        created_at,
        updated_at
      FROM whatsapp_tenants
      ORDER BY id DESC`,
   );
-  return rows;
+  return rows.map((r) => ({
+    ...r,
+    hasToken: Boolean(r.has_token),
+  }));
 }
 
-export async function eliminarTenantWhatsApp({ rubro, empresaId }) {
+export async function eliminarTenantWhatsApp({
+  rubro,
+  empresaId,
+  id,
+  phoneNumberId,
+}) {
   await asegurarTablasMultiTenant();
 
   const rubroClean = String(rubro || "")
     .trim()
     .toLowerCase();
   const empId = Number(empresaId);
-
-  if (!rubroClean || !Number.isInteger(empId) || empId <= 0) {
-    throw new Error("Debe indicar rubro y empresaId válidos");
-  }
+  const tenantId = id ? Number(id) : null;
+  const phoneId = phoneNumberId ? String(phoneNumberId) : null;
 
   const connection = await pool.getConnection();
 
   try {
     await connection.beginTransaction();
 
-    const [rows] = await connection.query(
-      `SELECT id FROM whatsapp_tenants
-       WHERE rubro = ? AND empresa_id = ?
-       FOR UPDATE`,
-      [rubroClean, empId],
-    );
+    let targetRows = [];
+    if (tenantId) {
+      const [rows] = await connection.query(
+        `SELECT id, rubro, empresa_id, phone_number_id
+         FROM whatsapp_tenants
+         WHERE id = ?
+         FOR UPDATE`,
+        [tenantId],
+      );
+      targetRows = rows;
+    } else if (phoneId) {
+      const [rows] = await connection.query(
+        `SELECT id, rubro, empresa_id, phone_number_id
+         FROM whatsapp_tenants
+         WHERE phone_number_id = ?
+         FOR UPDATE`,
+        [phoneId],
+      );
+      targetRows = rows;
+    } else {
+      if (!rubroClean || !Number.isInteger(empId) || empId <= 0) {
+        throw new Error("Debe indicar rubro y empresaId válidos");
+      }
+      const [rows] = await connection.query(
+        `SELECT id, rubro, empresa_id, phone_number_id
+         FROM whatsapp_tenants
+         WHERE rubro = ? AND empresa_id = ?
+         FOR UPDATE`,
+        [rubroClean, empId],
+      );
+      targetRows = rows;
+    }
 
-    if (!rows.length) {
+    if (!targetRows.length) {
       throw new Error("No existe ese tenant");
     }
 
-    await connection.query(
-      `DELETE FROM whatsapp_handoffs
-       WHERE rubro = ? AND empresa_id = ?`,
-      [rubroClean, empId],
-    );
+    const first = targetRows[0];
+    const targetRubro = String(first.rubro).trim().toLowerCase();
+    const targetEmpId = Number(first.empresa_id);
 
-    await connection.query(
-      `DELETE FROM whatsapp_tenants
-       WHERE rubro = ? AND empresa_id = ?`,
-      [rubroClean, empId],
-    );
+    if (tenantId || phoneId) {
+      await connection.query(`DELETE FROM whatsapp_tenants WHERE id = ?`, [
+        first.id,
+      ]);
+      const [remaining] = await connection.query(
+        `SELECT id FROM whatsapp_tenants WHERE rubro = ? AND empresa_id = ? LIMIT 1`,
+        [targetRubro, targetEmpId],
+      );
+      if (!remaining.length) {
+        await connection.query(
+          `DELETE FROM whatsapp_handoffs WHERE rubro = ? AND empresa_id = ?`,
+          [targetRubro, targetEmpId],
+        );
+      }
+    } else {
+      await connection.query(
+        `DELETE FROM whatsapp_handoffs
+         WHERE rubro = ? AND empresa_id = ?`,
+        [targetRubro, targetEmpId],
+      );
+      await connection.query(
+        `DELETE FROM whatsapp_tenants
+         WHERE rubro = ? AND empresa_id = ?`,
+        [targetRubro, targetEmpId],
+      );
+    }
 
     await connection.commit();
 
-    return { eliminado: true, rubro: rubroClean, empresaId: empId };
+    return {
+      eliminado: true,
+      rubro: targetRubro,
+      empresaId: targetEmpId,
+      id: first.id,
+    };
   } catch (error) {
     await connection.rollback();
     throw error;

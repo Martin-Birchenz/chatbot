@@ -210,7 +210,7 @@ export async function resolverCredencialesTenant({ rubro, empresaId }) {
     rubro: rubroClean,
     empresaId: empId,
     phoneNumberId: tenant.phone_number_id,
-    wabaId: tenant.waba_id,
+    wabaId: tenant.waba_id || null,
     accessToken: tenant.access_token,
     adminPhone: tenant.admin_phone,
     status: tenant.status,
