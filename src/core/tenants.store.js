@@ -309,3 +309,54 @@ export async function listarTenantsWhatsApp() {
   );
   return rows;
 }
+
+export async function eliminarTenantWhatsApp({ rubro, empresaId }) {
+  await asegurarTablasMultiTenant();
+
+  const rubroClean = String(rubro || "")
+    .trim()
+    .toLowerCase();
+  const empId = Number(empresaId);
+
+  if (!rubroClean || !Number.isInteger(empId) || empId <= 0) {
+    throw new Error("Debe indicar rubro y empresaId válidos");
+  }
+
+  const connection = await pool.getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const [rows] = await connection.query(
+      `SELECT id FROM whatsapp_tenants
+       WHERE rubro = ? AND empresa_id = ?
+       FOR UPDATE`,
+      [rubroClean, empId],
+    );
+
+    if (!rows.length) {
+      throw new Error("No existe ese tenant");
+    }
+
+    await connection.query(
+      `DELETE FROM whatsapp_handoffs
+       WHERE rubro = ? AND empresa_id = ?`,
+      [rubroClean, empId],
+    );
+
+    await connection.query(
+      `DELETE FROM whatsapp_tenants
+       WHERE rubro = ? AND empresa_id = ?`,
+      [rubroClean, empId],
+    );
+
+    await connection.commit();
+
+    return { eliminado: true, rubro: rubroClean, empresaId: empId };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}

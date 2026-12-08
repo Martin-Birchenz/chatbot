@@ -152,24 +152,28 @@ export async function obtenerHistorialChat({
   const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 500);
 
   const [rows] = await pool.query(
-    `SELECT
-       id,
-       rubro,
-       empresa_id,
-       phone_number_id,
-       cliente_telefono,
-       cliente_nombre,
-       direccion,
-       contenido,
-       tipo,
-       meta_message_id,
-       created_at
-     FROM wa_mensajes
-     WHERE rubro = ?
-       AND empresa_id = ?
-       AND cliente_telefono = ?
-     ORDER BY created_at ASC, id ASC
-     LIMIT ?`,
+    `SELECT *
+     FROM (
+       SELECT
+         id,
+         rubro,
+         empresa_id,
+         phone_number_id,
+         cliente_telefono,
+         cliente_nombre,
+         direccion,
+         contenido,
+         tipo,
+         meta_message_id,
+         created_at
+       FROM wa_mensajes
+       WHERE rubro = ?
+         AND empresa_id = ?
+         AND cliente_telefono = ?
+       ORDER BY id DESC
+       LIMIT ?
+     ) AS ultimos
+     ORDER BY id ASC`,
     [rubroClean, empId, tel, safeLimit],
   );
 

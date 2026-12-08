@@ -3,8 +3,10 @@ import {
   vincularClienteWhatsApp,
   actualizarEstadoTenant,
   listarTenantsWhatsApp,
+  eliminarTenantWhatsApp,
 } from "../core/tenants.store.js";
 import { resolverDerivacion } from "../core/handoff.service.js";
+import { requireAdminKey } from "../middlewares/adminAuth.middleware.js";
 
 const router = Router();
 
@@ -28,7 +30,7 @@ function requireHubAdminKey(req, res, next) {
   return next();
 }
 
-router.use(requireHubAdminKey);
+router.use(requireAdminKey);
 
 router.get("/", async (req, res) => {
   try {
@@ -71,6 +73,27 @@ router.post("/handoff/resolver", async (req, res) => {
     return res.json(result);
   } catch (err) {
     return res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+router.delete("/", async (req, res) => {
+  try {
+    const { rubro, empresaId, empresa_id } = {
+      ...req.query,
+      ...req.body,
+    };
+
+    const result = await eliminarTenantWhatsApp({
+      rubro,
+      empresaId: empresaId ?? empresa_id,
+    });
+
+    return res.json({ ok: true, ...result });
+  } catch (err) {
+    return res.status(400).json({
+      ok: false,
+      error: err.message,
+    });
   }
 });
 
