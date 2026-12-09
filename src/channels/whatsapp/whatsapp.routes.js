@@ -1,6 +1,10 @@
 import { Router } from "express";
 import { procesarMensajeEntrante } from "../../core/engine.js";
-import { guardarMensajeWhatsApp } from "../../core/mensajes.service.js";
+import {
+  guardarMensajeWhatsApp,
+  mensajeEntranteYaProcesado,
+} from "../../core/mensajes.service.js";
+import { requireMetaSignature } from "../../middlewares/metaSignature.middleware.js";
 import {
   enviarTextoWhatsApp,
   resolverDestinoPorPhoneNumberId,
@@ -21,7 +25,10 @@ router.get("/webhook", (req, res) => {
   return res.status(403).send("Verificación rechazada");
 });
 
-router.post("/webhook", async (req, res) => {
+// Evita duplicados aunque Meta mande el mismo mensaje dos veces casi a la vez.
+const enProceso = new Set();
+
+router.post("/webhook", requireMetaSignature, async (req, res) => {
   res.status(200).json({ ok: true });
 
   try {
@@ -38,6 +45,14 @@ router.post("/webhook", async (req, res) => {
         for (const msg of messages) {
           const from = msg?.from;
           if (!from) continue;
+
+          const metaId = msg?.id || null;
+          if (metaId) {
+            if (enProceso.has(metaId)) continue;
+            if (await mensajeEntranteYaProcesado(metaId)) continue;
+            enProceso.add(metaId);
+            setTimeout(() => enProceso.delete(metaId), 10 * 60 * 1000).unref();
+          }
 
           const contactoMatch = contacts.find((c) => c?.wa_id === from);
           const clienteNombre = contactoMatch?.profile?.name || null;

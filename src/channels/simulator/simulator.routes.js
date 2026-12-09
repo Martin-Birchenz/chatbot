@@ -1,8 +1,12 @@
 import { Router } from "express";
 import { z } from "zod";
 import { procesarMensajeEntrante } from "../../core/engine.js";
+import { requireAdminKey } from "../../middlewares/adminAuth.middleware.js";
 
 const router = Router();
+
+// El simulador ejecuta el bot real (IA + datos de clientes): solo para administradores.
+router.use(requireAdminKey);
 
 const simSchema = z.object({
   rubro: z.string().default("mayorista"),

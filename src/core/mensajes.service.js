@@ -28,6 +28,17 @@ export async function asegurarTablaMensajes() {
   tablaMensajesLista = true;
 }
 
+// Meta reintenta webhooks si no respondemos rápido: evitamos procesar dos veces el mismo mensaje.
+export async function mensajeEntranteYaProcesado(metaMessageId) {
+  if (!metaMessageId) return false;
+  await asegurarTablaMensajes();
+  const [rows] = await pool.query(
+    `SELECT id FROM wa_mensajes WHERE meta_message_id = ? AND direccion = 'IN' LIMIT 1`,
+    [String(metaMessageId).slice(0, 120)],
+  );
+  return rows.length > 0;
+}
+
 export function normalizarTelefono(tel = "") {
   return String(tel || "").replace(/\D/g, "");
 }
