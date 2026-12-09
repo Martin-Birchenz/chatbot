@@ -8,8 +8,34 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 3010;
 
-app.use(cors());
-app.use(express.json());
+// Solo el panel de MB Software puede llamar al motor desde el navegador.
+// (Las llamadas servidor a servidor, como mb-hub-backend o Meta, no usan CORS.)
+const allowedOrigins = (
+  process.env.CORS_ORIGINS ||
+  "https://www.mbsoftware.com.ar,https://mbsoftware.com.ar,http://localhost:5173"
+)
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+      return callback(null, false);
+    },
+  }),
+);
+
+// Guardamos el cuerpo crudo: hace falta para verificar la firma de Meta.
+app.use(
+  express.json({
+    limit: "1mb",
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  }),
+);
 app.use(express.urlencoded({ extended: true }));
 
 import simulatorRoutes from "./src/channels/simulator/simulator.routes.js";
