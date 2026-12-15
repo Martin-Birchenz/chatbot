@@ -1,194 +1,107 @@
-import pool from "../../config/db.js";
+// Adaptador de GestorMayorista: habla con la API del sistema, no con su base de datos.
+//
+// Así cada pedido de WhatsApp pasa por las mismas reglas que uno tomado en la app:
+// lista de precios del comercio, límite de crédito, débito en cuenta corriente,
+// numeración P-000001, stock y auditoría.
+//
+// Variables de entorno:
+//   MAYORISTA_API_URL  URL de la API, terminada en /api/v1 (ej. https://api.gestormayorista.com.ar/api/v1)
+//   BOT_API_KEY        la misma clave que tiene configurada el backend de GestorMayorista
 
-function normalizarTelefono(tel = "") {
-  return String(tel).replace(/\D/g, "");
+const TIMEOUT_MS = 15000;
+
+// Para poder probar sin red
+let transporte = (url, opciones) => fetch(url, opciones);
+export function usarTransporte(fn) {
+  transporte = fn || ((url, opciones) => fetch(url, opciones));
+}
+
+function config() {
+  const base = String(process.env.MAYORISTA_API_URL || "").replace(/\/+$/, "");
+  const clave = process.env.BOT_API_KEY;
+  if (!base || !clave) {
+    const err = new Error("Falta configurar MAYORISTA_API_URL o BOT_API_KEY en el motor de chatbots.");
+    err.configuracion = true;
+    throw err;
+  }
+  return { base, clave };
+}
+
+async function llamar(distribuidoraId, ruta, { method = "GET", body } = {}) {
+  const { base, clave } = config();
+  const res = await transporte(`${base}/bot/${Number(distribuidoraId)}${ruta}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${clave}`,
+      "Content-Type": "application/json",
+    },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  let json = null;
+  try {
+    json = await res.json();
+  } catch {
+    json = null;
+  }
+  if (!res.ok || !json?.success) {
+    const err = new Error(json?.message || `La API de GestorMayorista respondió ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  return json.data;
 }
 
 export async function obtenerContextoMayorista(distribuidoraId, telefono) {
-  const [distRows] = await pool.query(
-    `SELECT id, nombre_fantasia, is_active
-     FROM distribuidoras
-     WHERE id = ? AND deleted_at IS NULL
-     LIMIT 1`,
-    [distribuidoraId],
-  );
-
-  const distribuidora = distRows[0] || null;
-  if (!distribuidora || !distribuidora.is_active) {
-    return { valida: false, motivo: "Distribuidora inexistente o inactiva" };
+  try {
+    return await llamar(distribuidoraId, `/contexto?telefono=${encodeURIComponent(telefono)}`);
+  } catch (err) {
+    if (err.status === 404) return { valida: false, motivo: "Distribuidora inexistente o inactiva" };
+    console.error("[mayorista] contexto:", err.message);
+    return {
+      valida: false,
+      motivo: "Ahora no puedo consultar el sistema de la distribuidora. Probá de nuevo en unos minutos.",
+    };
   }
-
-  const telLimpio = normalizarTelefono(telefono);
-  const ultimos8 = telLimpio.slice(-8);
-
-  let cliente = null;
-  if (ultimos8.length >= 6) {
-    const [cliRows] = await pool.query(
-      `SELECT id, nombre_fantasia, lista_precio_default, credit_limit, current_balance, telefono
-       FROM clientes_comercios
-       WHERE distribuidora_id = ?
-         AND deleted_at IS NULL
-         AND REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(telefono, ''), ' ', ''), '-', ''), '+', ''), '(', '') LIKE ?
-       LIMIT 1`,
-      [distribuidoraId, `%${ultimos8}`],
-    );
-    cliente = cliRows[0] || null;
-  }
-
-  return {
-    valida: true,
-    distribuidora,
-    cliente: cliente
-      ? {
-          id: cliente.id,
-          nombreFantasia: cliente.nombre_fantasia,
-          telefono: cliente.telefono,
-          listaPrecioDefault: cliente.lista_precio_default,
-          limiteCredito: Number(cliente.credit_limit || 0),
-          saldoActual: Number(cliente.current_balance || 0),
-        }
-      : null,
-    listaPrecios: cliente?.lista_precio_default || "MINORISTA",
-  };
 }
 
-export async function registrarPedidoMayorista({
-  distribuidoraId,
-  cliente,
-  listaPrecios,
-  items,
-  telefono,
-}) {
-  const connection = await pool.getConnection();
+/** Catálogo activo con el precio de la lista. Con teléfono, la lista del comercio. */
+export async function obtenerProductosMayorista(distribuidoraId, { telefono, lista } = {}) {
+  const q = telefono ? `telefono=${encodeURIComponent(telefono)}` : `lista=${encodeURIComponent(lista || "MINORISTA")}`;
+  const data = await llamar(distribuidoraId, `/productos?${q}`);
+  return data.productos || [];
+}
 
+export async function registrarPedidoMayorista({ distribuidoraId, items, telefono, referencia }) {
   try {
-    await connection.beginTransaction();
-
-    const itemsValidados = [];
-    let total = 0;
-
-    for (const item of items) {
-      const [prodRows] = await connection.query(
-        `SELECT id, sku, nombre, unidad_venta, stock_actual, precio_minorista, precio_mayorista, precio_especial
-         FROM productos
-         WHERE id = ?
-           AND distribuidora_id = ?
-           AND is_active = 1
-           AND deleted_at IS NULL
-         FOR UPDATE`,
-        [item.productoId, distribuidoraId],
-      );
-
-      const prod = prodRows[0];
-      if (!prod) {
-        await connection.rollback();
-        return {
-          ok: false,
-          motivo: `El producto "${item.nombre}" ya no está disponible en el catálogo.`,
-        };
-      }
-
-      const stockReal = Number(prod.stock_actual || 0);
-      const cantidad = Number(item.cantidad || 0);
-
-      if (cantidad <= 0 || stockReal < cantidad) {
-        await connection.rollback();
-        return {
-          ok: false,
-          motivo: `No hay stock suficiente de "${prod.nombre}" (stock actual: ${stockReal}, pedido: ${cantidad}).`,
-        };
-      }
-
-      const precioUnitario =
-        listaPrecios === "MAYORISTA"
-          ? Number(prod.precio_mayorista)
-          : listaPrecios === "ESPECIAL"
-            ? Number(prod.precio_especial)
-            : Number(prod.precio_minorista);
-
-      const subtotal = Number((precioUnitario * cantidad).toFixed(2));
-      total = Number((total + subtotal).toFixed(2));
-
-      itemsValidados.push({
-        productoId: prod.id,
-        sku: prod.sku,
-        nombre: prod.nombre,
-        unidadVenta: prod.unidad_venta,
-        cantidad,
-        precioUnitario,
-        subtotal,
-      });
-    }
-
-    const numeroPedido = `PED-${Date.now().toString().slice(-7)}`;
-    const superaCredito =
-      cliente &&
-      Number(cliente.limiteCredito || 0) > 0 &&
-      Number(cliente.saldoActual || 0) + total >
-        Number(cliente.limiteCredito || 0);
-
-    const estadoPedido = superaCredito ? "PENDIENTE_APROBACION" : "CONFIRMADO";
-
-    const [pedRes] = await connection.query(
-      `INSERT INTO pedidos (
-        distribuidora_id, numero_pedido, cliente_comercio_id, origen,
-        lista_aplicada, estado, condicion_pago, guest_telefono, notas, total
-      ) VALUES (?, ?, ?, 'WHATSAPP_IA', ?, ?, 'CUENTA_CORRIENTE', ?, ?, ?)`,
-      [
-        distribuidoraId,
-        numeroPedido,
-        cliente ? cliente.id : null,
-        listaPrecios,
-        estadoPedido,
+    const data = await llamar(distribuidoraId, "/pedidos", {
+      method: "POST",
+      body: {
         telefono,
-        `Pedido confirmado desde simulador/motor (${telefono})`,
-        total,
-      ],
-    );
-
-    const pedidoId = pedRes.insertId;
-
-    for (const it of itemsValidados) {
-      await connection.query(
-        `INSERT INTO pedido_items (
-          pedido_id, producto_id, sku_snapshot, nombre_snapshot,
-          unidad_snapshot, cantidad, precio_unitario, subtotal
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          pedidoId,
-          it.productoId,
-          it.sku,
-          it.nombre,
-          it.unidadVenta,
-          it.cantidad,
-          it.precioUnitario,
-          it.subtotal,
-        ],
-      );
-
-      await connection.query(
-        `UPDATE productos
-         SET stock_actual = GREATEST(0, stock_actual - ?)
-         WHERE id = ? AND distribuidora_id = ?`,
-        [it.cantidad, it.productoId, distribuidoraId],
-      );
-    }
-
-    await connection.commit();
-
+        referencia,
+        items: items.map((i) => ({ producto_id: i.productoId, cantidad: i.cantidad })),
+      },
+    });
+    if (!data.ok) return { ok: false, motivo: data.motivo };
     return {
       ok: true,
-      pedidoId,
-      numeroPedido,
-      estado: estadoPedido,
-      superaCredito,
-      total,
-      items: itemsValidados,
+      pedidoId: data.pedidoId,
+      numeroPedido: data.numeroPedido,
+      estado: data.estado,
+      superaCredito: data.superaCredito,
+      total: data.total,
+      items,
     };
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
+  } catch (err) {
+    console.error("[mayorista] pedido:", err.message);
+    return {
+      ok: false,
+      motivo: "No pude comunicarme con el sistema de la distribuidora. Tu pedido sigue armado: escribí *confirmar* en unos minutos.",
+    };
   }
+}
+
+/** Últimos pedidos de ese teléfono (para "¿cómo viene mi pedido?"). */
+export async function ultimosPedidosMayorista(distribuidoraId, telefono) {
+  return llamar(distribuidoraId, `/pedidos?telefono=${encodeURIComponent(telefono)}`);
 }
