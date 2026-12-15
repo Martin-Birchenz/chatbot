@@ -1,4 +1,3 @@
-import pool from "../config/db.js";
 import { getSession } from "./session.store.js";
 import {
   obtenerDerivacionActiva,
@@ -7,6 +6,7 @@ import {
 } from "./handoff.service.js";
 import {
   obtenerContextoMayorista,
+  obtenerProductosMayorista,
   registrarPedidoMayorista,
 } from "../adapters/mayorista/mayorista.adapter.js";
 import {
@@ -188,24 +188,9 @@ function construirMenuInicial(contexto) {
   );
 }
 
-function obtenerColumnaPrecio(lista) {
-  if (lista === "MAYORISTA") return "precio_mayorista";
-  if (lista === "ESPECIAL") return "precio_especial";
-  return "precio_minorista";
-}
-
+// El catálogo sale de la API de GestorMayorista (con el precio de la lista pedida)
 async function obtenerProductosDistribuidora(distribuidoraId, listaPrecios) {
-  const colPrecio = obtenerColumnaPrecio(listaPrecios);
-  const [rows] = await pool.query(
-    `SELECT id, sku, nombre, unidad_venta, stock_actual, ${colPrecio} AS precio
-     FROM productos
-     WHERE distribuidora_id = ?
-       AND is_active = 1
-       AND deleted_at IS NULL
-     ORDER BY id ASC`,
-    [distribuidoraId],
-  );
-  return rows;
+  return obtenerProductosMayorista(distribuidoraId, { lista: listaPrecios });
 }
 
 async function listarCatalogoCorto(distribuidoraId, listaPrecios) {
@@ -1700,12 +1685,13 @@ export async function procesarMensajeEntrante({
         )
         .join("\n");
 
+      // Referencia fija del borrador: si se confirma dos veces (reintento), no se duplica
+      session.borrador.referencia ??= `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
       const resultado = await registrarPedidoMayorista({
         distribuidoraId: empId,
-        cliente: contexto.cliente,
-        listaPrecios: contexto.listaPrecios,
         items: itemsListos,
         telefono,
+        referencia: session.borrador.referencia,
       });
 
       if (!resultado.ok) {
