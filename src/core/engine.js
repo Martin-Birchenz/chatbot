@@ -207,7 +207,8 @@ async function listarCatalogoCorto(distribuidoraId, listaPrecios) {
   const lineas = primerosDiez.map((p) => {
     const stockTxt =
       Number(p.stock_actual) > 0 ? `Stock: ${p.stock_actual}` : "Sin stock";
-    return `• *${p.nombre}* (${p.unidad_venta}) — $${Number(p.precio).toLocaleString("es-AR")} | ${stockTxt}`;
+    const promoTxt = p.promo ? ` | 🏷️ ${p.promo}` : "";
+    return `• *${p.nombre}* (${p.unidad_venta}) — $${Number(p.precio).toLocaleString("es-AR")} | ${stockTxt}${promoTxt}`;
   });
 
   return (
@@ -1711,6 +1712,11 @@ export async function procesarMensajeEntrante({
       session.step = "MENU";
       session.borrador = null;
 
+      // El sistema aplica las promociones al guardar: si el total bajó, se avisa el ahorro
+      const totalLista = (resultado.items || []).reduce((acc, i) => acc + Number(i.subtotal || 0), 0);
+      const ahorro = Math.round((totalLista - Number(resultado.total || 0)) * 100) / 100;
+      const avisoPromo = ahorro >= 0.01 ? `\n🏷️ Ahorro por promociones: *$${ahorro.toLocaleString("es-AR")}*` : "";
+
       const avisoCredito = resultado.superaCredito
         ? "\n⏳ *Nota:* Superó el límite de crédito disponible, quedó en estado *PENDIENTE_APROBACION*."
         : "";
@@ -1726,7 +1732,7 @@ export async function procesarMensajeEntrante({
           `✅ *¡Pedido registrado con éxito!* (${resultado.numeroPedido})\n` +
           `• Estado: *${resultado.estado}*\n` +
           `${resumenItems}\n` +
-          `Total: *$${resultado.total.toLocaleString("es-AR")}*${avisoCredito}\n\n` +
+          `Total: *$${resultado.total.toLocaleString("es-AR")}*${avisoPromo}${avisoCredito}\n\n` +
           `Escribí *hola* o *0* para volver al menú principal.`,
       };
     }
