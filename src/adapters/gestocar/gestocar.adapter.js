@@ -11,6 +11,17 @@ function normalizarTelefono(tel = "") {
   return String(tel).replace(/\D/g, "");
 }
 
+// Solo el dueño del vehículo (por teléfono) puede ver datos de una patente: estado, saldo, historial, etc.
+// Se comparan los últimos 8 dígitos, igual que al identificar al cliente. Sin teléfono válido no hay datos.
+function condicionDuenio(telefono, alias = "c") {
+  const ult8 = normalizarTelefono(telefono).slice(-8);
+  if (ult8.length < 8) return { sql: " AND 1 = 0", params: [] };
+  return {
+    sql: ` AND REPLACE(REPLACE(REPLACE(REPLACE(IFNULL(${alias}.telefono, ''), ' ', ''), '-', ''), '+', ''), '(', '') LIKE ?`,
+    params: [`%${ult8}`],
+  };
+}
+
 async function asegurarTablaSolicitudes() {
   await gestorCarPool.query(`
     CREATE TABLE IF NOT EXISTS solicitudes_whatsapp (
@@ -80,8 +91,9 @@ export async function obtenerContextoGestorCar(tallerId, telefono) {
   };
 }
 
-export async function consultarEstadoPorPatente(tallerId, patenteIngresada) {
+export async function consultarEstadoPorPatente(tallerId, patenteIngresada, telefono) {
   const patenteClean = normalizarPatente(patenteIngresada);
+  const duenio = condicionDuenio(telefono);
   if (patenteClean.length < 5) {
     return { encontrada: false, motivo: "Patente inválida" };
   }
@@ -114,10 +126,10 @@ export async function consultarEstadoPorPatente(tallerId, patenteIngresada) {
       AND ot.deleted_at IS NULL
      WHERE v.taller_id = ?
        AND REPLACE(UPPER(TRIM(v.patente)), ' ', '') = ?
-       AND v.deleted_at IS NULL
+       AND v.deleted_at IS NULL${duenio.sql}
      ORDER BY ot.id DESC
      LIMIT 1`,
-    [tallerId, patenteClean],
+    [tallerId, patenteClean, ...duenio.params],
   );
 
   const row = rows[0] || null;
@@ -155,8 +167,9 @@ export async function consultarEstadoPorPatente(tallerId, patenteIngresada) {
   };
 }
 
-export async function consultarHistorialPorPatente(tallerId, patenteIngresada) {
+export async function consultarHistorialPorPatente(tallerId, patenteIngresada, telefono) {
   const patenteClean = normalizarPatente(patenteIngresada);
+  const duenio = condicionDuenio(telefono);
   if (patenteClean.length < 5) {
     return { encontrada: false, patente: patenteClean };
   }
@@ -167,9 +180,9 @@ export async function consultarHistorialPorPatente(tallerId, patenteIngresada) {
      INNER JOIN clientes c ON v.cliente_id = c.id
      WHERE v.taller_id = ?
        AND REPLACE(UPPER(TRIM(v.patente)), ' ', '') = ?
-       AND v.deleted_at IS NULL
+       AND v.deleted_at IS NULL${duenio.sql}
      LIMIT 1`,
-    [tallerId, patenteClean],
+    [tallerId, patenteClean, ...duenio.params],
   );
 
   const vehiculo = vehRows[0] || null;
@@ -222,8 +235,10 @@ export async function consultarHistorialPorPatente(tallerId, patenteIngresada) {
 export async function consultarRecordatoriosPorPatente(
   tallerId,
   patenteIngresada,
+  telefono,
 ) {
   const patenteClean = normalizarPatente(patenteIngresada);
+  const duenio = condicionDuenio(telefono);
   const [rows] = await gestorCarPool.query(
     `SELECT
        r.id,
@@ -237,11 +252,12 @@ export async function consultarRecordatoriosPorPatente(
        v.kilometraje AS km_actual
      FROM recordatorios_service r
      INNER JOIN vehiculos v ON r.vehiculo_id = v.id
+     INNER JOIN clientes c ON v.cliente_id = c.id
      WHERE r.taller_id = ?
-       AND REPLACE(UPPER(TRIM(v.patente)), ' ', '') = ?
+       AND REPLACE(UPPER(TRIM(v.patente)), ' ', '') = ?${duenio.sql}
      ORDER BY r.contactado ASC, r.fecha_recordatorio ASC
      LIMIT 5`,
-    [tallerId, patenteClean],
+    [tallerId, patenteClean, ...duenio.params],
   );
 
   return rows;
@@ -250,8 +266,9 @@ export async function consultarRecordatoriosPorPatente(
 export async function consultarPresupuestoYSenaPorPatente(
   tallerId,
   patenteIngresada,
+  telefono,
 ) {
-  const estadoRes = await consultarEstadoPorPatente(tallerId, patenteIngresada);
+  const estadoRes = await consultarEstadoPorPatente(tallerId, patenteIngresada, telefono);
   if (!estadoRes.encontrada) return estadoRes;
 
   let presupuesto = null;

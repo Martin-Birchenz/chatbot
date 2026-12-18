@@ -854,7 +854,7 @@ export async function procesarMensajeEntrante({
       }
 
       if (modo === "ESPERANDO_PATENTE_HISTORIAL") {
-        const hist = await consultarHistorialPorPatente(empId, posiblePatente);
+        const hist = await consultarHistorialPorPatente(empId, posiblePatente, telefono);
         if (!hist.encontrada) {
           return {
             ok: true,
@@ -862,7 +862,7 @@ export async function procesarMensajeEntrante({
             identificado: Boolean(contexto.cliente),
             step: session.step,
             reply:
-              `No encontré historial para la patente *${posiblePatente}* en *${nombreTaller}*.\n\n` +
+              `No encontré historial para la patente *${posiblePatente}* en *${nombreTaller}* asociado a este número de WhatsApp.\n\n` +
               menuTaller(),
           };
         }
@@ -890,6 +890,7 @@ export async function procesarMensajeEntrante({
         const recs = await consultarRecordatoriosPorPatente(
           empId,
           posiblePatente,
+          telefono,
         );
         if (!recs.length) {
           return {
@@ -929,6 +930,7 @@ export async function procesarMensajeEntrante({
         const info = await consultarPresupuestoYSenaPorPatente(
           empId,
           posiblePatente,
+          telefono,
         );
         if (!info.encontrada) {
           return {
@@ -937,7 +939,7 @@ export async function procesarMensajeEntrante({
             identificado: Boolean(contexto.cliente),
             step: session.step,
             reply:
-              `No encontré registros de presupuesto o seña para la patente *${posiblePatente}*.\n\n` +
+              `No encontré registros de presupuesto o seña para la patente *${posiblePatente}* asociada a este número de WhatsApp.\n\n` +
               menuTaller(),
           };
         }
@@ -965,7 +967,7 @@ export async function procesarMensajeEntrante({
         };
       }
 
-      const resPat = await consultarEstadoPorPatente(empId, posiblePatente);
+      const resPat = await consultarEstadoPorPatente(empId, posiblePatente, telefono);
       if (!resPat.encontrada) {
         return {
           ok: true,
@@ -973,7 +975,7 @@ export async function procesarMensajeEntrante({
           identificado: Boolean(contexto.cliente),
           step: session.step,
           reply:
-            `No encontré registros para la patente *${posiblePatente}* en *${nombreTaller}*.\n\n` +
+            `No encontré registros para la patente *${posiblePatente}* en *${nombreTaller}* asociada a este número de WhatsApp.\n\n` +
             menuTaller(),
         };
       }
